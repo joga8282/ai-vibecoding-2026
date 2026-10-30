@@ -24,6 +24,9 @@ from app.models import Currency, OrderStatus, Quote, Side, ThresholdStrategy, se
 from app.paper import PaperBroker
 from app.brokers.toss_real import TossRealBroker
 from app.repository import SnapshotRepository
+from app.research.api import router as research_router
+from app.research.repository import ResearchRepository
+from app.research.worker import ResearchWorker
 from app.recommendation_service import build_recommendations
 from app.swing_trader import SwingTrader
 from app.toss import TossCandleRateLimitError, TossMarketClient
@@ -116,6 +119,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         nonlocal selected_settings
         repository = SnapshotRepository(selected_settings.database_path)
         await repository.initialize()
+        research_repository = ResearchRepository(selected_settings.research_database_path)
+        await research_repository.initialize()
+        research_worker = ResearchWorker(
+            research_repository, selected_settings.research_documents_path
+        )
         trading_preferences = await repository.load("trading_preferences") or {}
         saved_ratio = trading_preferences.get("recommended_trade_ratio")
         if saved_ratio is not None:
@@ -157,6 +165,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await engine.restore()
         app.state.settings = selected_settings
         app.state.repository = repository
+        app.state.research_repository = research_repository
+        app.state.research_worker = research_worker
         app.state.broker = broker
         app.state.engine = engine
         app.state.weekly_report = WeeklyReportService()
@@ -191,7 +201,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 logging.getLogger(__name__).warning("Position name lookup failed: %s", exc)
         if selected_settings.auto_start and selected_settings.mode == 'paper':
             await engine.start()
+        research_worker.start()
         yield
+        await research_worker.stop()
         await engine.stop()
 
     app = FastAPI(
@@ -206,6 +218,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     static_dir = Path(__file__).parent / "static"
     app.state.dashboard_sessions = LocalDashboardSessions()
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
+    app.include_router(research_router)
 
     @app.get("/", include_in_schema=False)
     async def dashboard() -> FileResponse:

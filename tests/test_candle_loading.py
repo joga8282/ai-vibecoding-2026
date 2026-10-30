@@ -10,7 +10,7 @@ from urllib.error import HTTPError
 
 from httpx import ASGITransport, AsyncClient
 
-from app.main import create_app
+from tests.research_isolation import create_app
 from app.models import Candle, Currency
 from app.toss import TossCandleRateLimitError, TossMarketClient
 from tests import test_paper_trader

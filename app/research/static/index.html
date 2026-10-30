@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>로컬 PDF·시계열 연구실</title>
+  <link rel="stylesheet" href="/research-assets/research.css">
+  <script src="/research-assets/research.js" defer></script>
+  <script src="/research-assets/folder-ingestion.js" defer></script>
+  <script src="/research-assets/semantic-analysis.js" defer></script>
+  <script src="/research-assets/model-registry.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div><p class="eyebrow">LOCAL RESEARCH WORKSPACE</p><h1>PDF · 시계열 연구실</h1></div>
+    <div class="status-wrap"><span id="status" class="badge">상태 확인 중</span><button id="refresh" class="button">새로고침</button></div>
+  </header>
+  <main>
+    <p class="notice">이 화면은 루프백 연구 API만 사용합니다. 거래 계좌, 기존 PAPER/LIVE 저장소와 주문 API는 포함하지 않습니다. 업로드 자료의 이용 권리와 공개 시점을 직접 확인하세요.</p>
+    <section class="panel">
+      <div class="panel-heading"><div><p class="eyebrow">FOLDER WORKSPACE</p><h2>폴더 일괄 수집·추출</h2></div><button id="folder-refresh" class="button">상태 새로고침</button></div>
+      <p class="muted">폴더의 PDF를 일괄 수집·추출합니다. 아래에서 로컬 모델 자동 분석을 설정하면 근거 검사와 보고서 생성까지 이어집니다.</p>
+      <form id="folder-source-form" class="form-grid">
+        <label class="wide">이 PC의 분석 폴더 경로<input name="path" required maxlength="2048" placeholder="D:\cho\ai-vibecoding-2026\pdf"></label>
+        <label class="check"><input name="recursive" type="checkbox" checked> 하위 폴더 포함</label>
+        <button class="button primary">폴더 등록</button>
+      </form>
+      <div class="inline-form"><label>등록된 폴더<select id="folder-source-select"><option value="">폴더 선택</option></select></label><button id="folder-collect" class="button primary">폴더 PDF 수집·추출</button></div>
+      <div class="button-row"><button id="extraction-pause" class="button stop">전체 추출 중지</button><button id="extraction-resume" class="button" disabled>추출 재개</button></div>
+      <p id="extraction-control-status" class="message" aria-live="polite"></p>
+      <p id="folder-message" class="message" aria-live="polite"></p>
+      <div id="folder-batches" class="records"></div>
+      <div id="folder-batch-detail" class="records" aria-live="polite"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><div><p class="eyebrow">LOCAL DOCUMENT ANALYSIS</p><h2>자동 산업·기업 분석과 보고서</h2></div><button id="semantic-refresh" class="button">상태 새로고침</button></div>
+      <p class="muted">문서는 이 PC의 로컬 모델로 분석합니다. 원문 인용·숫자·단위 검사를 통과한 결과를 잠정 평가로 집계하며 사람의 검토 완료 상태와 구분합니다.</p>
+      <form id="semantic-settings-form" class="form-grid">
+        <label class="wide">설치된 로컬 모델<select name="model" id="semantic-model" required><option value="">모델 확인 중</option></select></label>
+        <label class="check"><input name="enabled" type="checkbox" checked> 새 폴더 작업을 자동으로 분석</label>
+        <label class="check"><input name="cpu_only" type="checkbox" checked> CPU 사용 (GPU 사용 중일 때 권장)</label>
+        <button class="button primary">분석 설정 저장</button>
+      </form>
+      <p id="semantic-status" class="message" aria-live="polite"></p>
+      <div class="inline-form"><label>분석할 폴더 작업<select id="semantic-batch"><option value="">폴더 작업 선택</option></select></label><button id="semantic-start" class="button primary">분석 시작·보고서 생성</button></div>
+      <div class="button-row"><button id="semantic-pause" class="button stop">분석 중지</button><button id="semantic-resume" class="button">분석 재개</button></div>
+      <p id="semantic-message" class="message" aria-live="polite"></p>
+      <label>분석 실행 이력<select id="semantic-run"><option value="">분석 실행 선택</option></select></label>
+      <div id="semantic-run-detail" class="records" aria-live="polite"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><div><p class="eyebrow">01 · DOCUMENTS</p><h2>PDF 근거 검토</h2></div></div>
+      <form id="pdf-form" class="inline-form">
+        <label>PDF 파일<input id="pdf-file" type="file" accept="application/pdf,.pdf" required></label>
+        <button class="button primary">PDF 등록·추출</button>
+      </form>
+      <p id="pdf-message" class="message" aria-live="polite"></p>
+      <div id="documents" class="records"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><div><p class="eyebrow">02 · INDUSTRY EVIDENCE</p><h2>산업 근거와 평가</h2></div></div>
+      <form id="claim-form" class="form-grid">
+        <label>산업 ID<input name="industry_id" required maxlength="100"></label>
+        <label>검토 완료 근거 ID<input name="evidence_id" required type="number" min="1"></label>
+        <label>원자료 그룹<input name="source_group" required maxlength="200" placeholder="같은 원자료 인용은 동일 그룹"></label>
+        <label>평가 차원<select name="dimension"><option value="long_term_demand">장기 수요</option><option value="profit_conversion">이익 전환</option><option value="supply_competition_risk">공급·경쟁 위험</option><option value="entry_barriers">진입 장벽</option><option value="policy_dependence">정책 의존도</option><option value="outlook_revision">전망 변경</option></select></label>
+        <label>점수<select name="score"><option value="-2">-2 강한 부정</option><option value="-1">-1 부정</option><option value="0" selected>0 중립</option><option value="1">1 긍정</option><option value="2">2 강한 긍정</option></select></label>
+        <button class="button primary">근거 점수 저장</button>
+      </form>
+      <form id="assessment-form" class="inline-form">
+        <label>평가 산업 ID<input name="industry_id" required maxlength="100"></label>
+        <label>기준 시각<input name="as_of" type="datetime-local" required></label>
+        <button class="button">평가 계산·저장</button>
+      </form>
+      <pre id="industry-result" class="result">평가 전</pre>
+      <div class="panel-heading subheading"><div><p class="eyebrow">COMPANY · ELIGIBILITY</p><h3>기업 연결·후보 스냅샷</h3></div></div>
+      <form id="mapping-form" class="form-grid">
+        <label>종목 코드<input name="symbol" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+        <label>산업 ID<input name="industry_id" required maxlength="100"></label>
+        <label>연결 검토 상태<select name="reviewed_status"><option value="verified">확인 완료</option><option value="needs_review">검토 필요</option><option value="rejected">제외</option></select></label>
+        <label>근거 ID 목록<input name="evidence_ids" required placeholder="12,13"></label>
+        <label>기준 시각<input name="as_of" type="datetime-local" required></label>
+        <label>공개된 산업 매출 비율(선택)<input name="disclosed_exposure_ratio" type="number" min="0" max="1" step="0.01"></label>
+        <label>비율 근거 ID(선택)<input name="exposure_evidence_id" type="number" min="1"></label>
+        <button class="button" type="submit">기업 연결 저장</button>
+      </form>
+      <div class="form-grid">
+        <label>후보 기준 시각<input id="universe-date" type="datetime-local"></label>
+        <label>자료 공개 시각<input id="universe-available" type="datetime-local" required></label>
+        <label>저장된 연결 ID<input id="mapping-id" placeholder="연결 저장 뒤 자동 입력"></label>
+        <label>투자가능성<select data-universe="investable"><option value="true">통과 확인</option><option value="false">미통과</option><option value="null">미확인</option></select></label>
+        <label>유동성<select data-universe="liquidity_pass"><option value="true">통과 확인</option><option value="false">미통과</option><option value="null">미확인</option></select></label>
+        <label>상장 이력<select data-universe="listing_history_pass"><option value="true">통과 확인</option><option value="false">미통과</option><option value="null">미확인</option></select></label>
+        <label>거래 상태<select data-universe="not_suspended"><option value="true">정상 확인</option><option value="false">거래 정지</option><option value="null">미확인</option></select></label>
+        <label>재무 조건<select data-universe="financials_pass"><option value="true">통과 확인</option><option value="false">미통과</option><option value="null">미확인</option></select></label>
+        <button id="universe-save" class="button">후보 스냅샷 저장</button>
+      </div>
+      <p id="mapping-message" class="message">미확인 조건과 검토되지 않은 연결은 후보 자격을 얻지 못합니다.</p>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><div><p class="eyebrow">03 · LOCAL DATA</p><h2>가격 스냅샷</h2></div></div>
+      <p class="muted">필수 열: symbol,industry_id,day,close,available_at. 선택 열: adjusted_close,suspended,delisted,volume,limit_up,limit_down,dividend_per_share,open,high,low,is_benchmark.</p>
+      <form id="dataset-form" class="form-grid">
+        <label>스냅샷 이름<input name="name" value="가격 스냅샷" required maxlength="120"></label>
+        <label>자료 출처<input name="source_label" required maxlength="120"></label>
+        <label class="wide">이용 권리·범위 메모<textarea name="rights_note" required minlength="10" maxlength="1000"></textarea></label>
+        <label class="wide">가격 CSV<input id="price-file" type="file" accept=".csv,text/csv" required></label>
+        <label class="wide">재무 CSV (선택)<input id="financial-file" type="file" accept=".csv,text/csv"></label>
+        <label class="check"><input name="rights_confirmed" type="checkbox" required> 이 자료를 연구에 사용할 권리를 확인했습니다.</label>
+        <button class="button primary">가격 스냅샷 저장</button>
+      </form>
+      <p id="dataset-message" class="message" aria-live="polite"></p>
+      <div class="form-grid analysis-controls">
+        <label>스냅샷<select id="dataset-select"></select></label>
+        <label>룩백 거래일<input id="lookback" type="number" min="2" max="500" value="20"></label>
+        <label>보유 거래일<input id="hold-days" type="number" min="1" max="250" value="5"></label>
+        <label>주도주 수<input id="top-k" type="number" min="1" max="100" value="1"></label>
+        <label>초기 자금<input id="cash" type="number" min="1" value="1000000"></label>
+        <label>왕복 비용 합산률<input id="cost-rate" type="number" min="0" max="0.99" step="0.0001" value="0.002"></label>
+        <label>전략<select id="strategy"><option value="leader">주도주</option><option value="industry_equal">산업 동일가중</option><option value="market_index">시장 지수</option><option value="laggard_gap">후발주 격차</option><option value="laggard_quality">후발주 + 재무 품질</option></select></label>
+        <label>체결 가정<select id="execution"><option value="cost_only">비용만 반영</option><option value="volume_limited">거래량 제한 시나리오</option></select></label>
+        <label>거래량 참여율<input id="participation" type="number" min="0.01" max="100" step="0.01" value="1"></label>
+        <label>매도 세율<input id="sell-tax" type="number" min="0" max="0.99" step="0.0001" value="0.002"></label>
+        <label>신호 후 진입 지연<input id="entry-delay" type="number" min="1" max="10" value="1"></label>
+        <div class="button-row"><button id="backtest" class="button">백테스트</button></div>
+        <label>모델 과제<select id="task"><option value="leader">주도주</option><option value="laggard_recovery">후발주 회복</option></select></label>
+        <label>ML 정답 기간<input id="horizon" type="number" min="5" max="252" value="60"></label>
+        <label class="check"><input id="pdf-features" type="checkbox"> PDF 산업 평가 특성 추가</label>
+        <label>사전 등록 계획 ID<input id="experiment-id" placeholder="아래에서 계획 등록 후 선택"></label>
+        <button id="train" class="button primary">ML 후보 학습·평가</button>
+        <label>후발주 라벨 룩백<input id="recovery-lookback" type="number" min="2" max="500" value="60"></label>
+        <label>후발주 관찰 기간<input id="recovery-horizon" type="number" min="1" max="252" value="60"></label>
+        <label>주도주 바스켓 수<input id="recovery-leaders" type="number" min="1" max="20" value="1"></label>
+        <button id="recovery-labels" class="button">후발주 회복 라벨 계산</button>
+      </div>
+      <pre id="analysis-result" class="result">분석 전</pre>
+      <div class="panel-heading subheading"><div><p class="eyebrow">PRE-REGISTERED OOS EVALUATION</p><h3>실험 기준 사전 등록</h3></div></div>
+      <p class="muted">최소 2개 가격 스냅샷의 날짜 범위가 겹치지 않아야 합니다. 대상 스냅샷은 과거 분석 실행이 없어야 하며, 등록 후 평가 기준·입력은 변경할 수 없습니다. 기준 정확도는 연구 게이트이며 투자 성과 보장이 아닙니다.</p>
+      <div class="form-grid">
+        <label>실험 이름<input id="experiment-name" maxlength="120" value="비교 실험"></label>
+        <label class="wide">비교할 독립 가격 스냅샷 (Ctrl 선택)<select id="experiment-datasets" multiple size="4"></select></label>
+        <label class="check"><input id="experiment-pdf" type="checkbox" checked> PDF 산업 특성 후보도 평가</label>
+        <label>최소 평가 표본<input id="experiment-min-samples" type="number" min="10" value="20"></label>
+        <label>최소 test 정확도<input id="experiment-min-accuracy" type="number" min="0" max="1" step="0.01" value="0.5"></label>
+        <label>최소 상위 20% 정밀도<input id="experiment-min-precision" type="number" min="0" max="1" step="0.01" value="0.2"></label>
+        <label>PDF 특성 정밀도 개선 최소치<input id="experiment-min-lift" type="number" min="0" max="1" step="0.01" value="0.02"></label>
+        <button id="experiment-register" class="button">기준 잠금·실험 등록</button>
+      </div>
+      <p id="experiment-message" class="message" aria-live="polite"></p>
+      <div id="experiments" class="records"></div>
+      <div class="panel-heading subheading"><div><p class="eyebrow">MODEL REGISTRY</p><h3>후보 검토·활성 버전·복구</h3></div><button id="refresh-models" class="button">목록 새로고침</button></div>
+      <p class="muted">활성 모델은 연구용 점수 계산에만 사용됩니다. 점수는 보정 확률이 아니며 주문·추천에 연결되지 않습니다. 모델 점수 입력 JSON은 해당 모델의 특징 이름과 값을 정확히 포함해야 합니다.</p>
+      <div class="form-grid">
+        <label>검토자<input id="model-reviewer" maxlength="120" value="로컬 연구 검토자"></label>
+        <label class="wide">검토 사유<input id="model-review-note" minlength="20" maxlength="2000" value="독립 구간의 사전 등록 기준과 결과를 검토함"></label>
+        <label>선택 후보 ID<input id="model-run-id"></label>
+        <label>활성화·복구 사유<input id="model-action-note" minlength="10" maxlength="2000" value="검토를 마친 연구 모델을 선택함"></label>
+        <div class="button-row"><button id="model-review" class="button">후보 승인 검토</button><button id="model-activate" class="button">활성화</button><button id="model-restore" class="button">이전 활성본 복구</button></div>
+        <label class="wide">특징 입력 JSON<textarea id="model-score-features" rows="3">{}</textarea></label>
+        <button id="model-score" class="button">활성 모델 연구 점수 계산</button>
+        <label>예측 종목 코드<input id="model-predict-symbol" maxlength="32" pattern="[A-Za-z0-9._-]+"></label>
+        <label>예측 기준일<input id="model-predict-date" type="date"></label>
+        <button id="model-predict" class="button">선택 스냅샷으로 시점 예측·기록</button>
+      </div>
+      <div id="models" class="records"></div>
+      <div class="panel-heading subheading"><div><p class="eyebrow">PAPER · ISOLATED OBSERVATION</p><h3>독립 관찰 기록</h3></div></div>
+      <div class="form-grid">
+        <label>관측 기준일<input id="observe-date" type="date"></label>
+        <label>관측 룩백<input id="observe-lookback" type="number" min="2" value="60"></label>
+        <label>산업별 상위 수<input id="observe-top-k" type="number" min="1" max="100" value="3"></label>
+        <label>모델 기반 관측(선택)<input id="observe-model-run-id" maxlength="80" placeholder="활성 모델 ID"></label>
+        <label>가상 초기 예산<input id="observe-budget" type="number" min="1" step="10000" value="1000000"></label>
+        <label>가상 배정 비율<input id="observe-allocation-ratio" type="number" min="0.01" max="1" step="0.01" value="0.70"></label>
+        <button id="observe" class="button">관측 기록</button>
+        <label>관측 ID<input id="observation-id"></label>
+        <label>성과 기간<input id="outcome-horizon" type="number" min="5" max="252" value="60"></label>
+        <button id="outcome" class="button">성숙 성과 기록</button>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><div><p class="eyebrow">04 · AUDIT TRAIL</p><h2>저장된 분석 실행</h2></div><button id="refresh-runs" class="button">목록 새로고침</button></div>
+      <div id="runs" class="records"></div>
+    </section>
+    <footer><a href="/docs">연구 API 문서</a> · <a href="/api/research/status">서버 상태</a></footer>
+  </main>
+</body>
+</html>

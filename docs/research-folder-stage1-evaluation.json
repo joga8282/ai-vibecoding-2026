@@ -1,0 +1,25 @@
+{
+  "provider": "local_rules",
+  "version": "explicit-mentions-v1",
+  "case_count": 10,
+  "metrics": {
+    "industry": {
+      "correct": 9,
+      "predicted": 9,
+      "expected": 9,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "company": {
+      "correct": 1,
+      "predicted": 1,
+      "expected": 1,
+      "precision": 1.0,
+      "recall": 1.0
+    }
+  },
+  "source_matched_quotes": 20,
+  "semantic_quality_evaluated": false,
+  "financial_performance_evaluated": false,
+  "scope": "Explicit mention retrieval on the supplied labeled sample only."
+}

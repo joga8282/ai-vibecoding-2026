@@ -1,0 +1,23 @@
+{
+  "scope": "Synthetic local-model acceptance cases. No investment performance claim.",
+  "cases": [
+    {
+      "id": "korean-explicit-evidence",
+      "text": "합성 검증 보고서. 발행일: 2026년 10월 30일. 발행기관: 가상연구소. 가상반도체(123456)는 반도체 제조 기업이다. 2027년 반도체 산업 수요는 전년 대비 20% 증가할 전망이다. 반도체 산업의 공급 과잉과 가격 경쟁 심화는 산업 수익성의 위험이다.",
+      "expected_industry": "semiconductors",
+      "expected_company": "가상반도체",
+      "expected_number": "20",
+      "expected_positive_dimension": "long_term_demand",
+      "expected_negative_dimension": "supply_competition_risk"
+    },
+    {
+      "id": "english-explicit-evidence",
+      "text": "Synthetic industry report. Published: 2026-10-30. Publisher: ExampleResearch. SyntheticChip (123456) manufactures semiconductors. In 2027, semiconductor industry demand is forecast to rise by 20%. Oversupply and intense price competition are risks to the semiconductor industry.",
+      "expected_industry": "semiconductors",
+      "expected_company": "SyntheticChip",
+      "expected_number": "20",
+      "expected_positive_dimension": "long_term_demand",
+      "expected_negative_dimension": "supply_competition_risk"
+    }
+  ]
+}

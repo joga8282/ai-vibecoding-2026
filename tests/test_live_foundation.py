@@ -186,7 +186,7 @@ class LiveBrokerTest(IsolatedAsyncioTestCase):
         broker.risk.set_recommended_symbols(symbols)
 
     async def test_live_startup_keeps_dashboard_available_when_toss_is_offline(self):
-        from app.main import create_app
+        from tests.research_isolation import create_app
 
         settings = Settings(
             mode='live', live_trading_enabled=True, live_allowed_symbols=('005930',),
@@ -209,7 +209,7 @@ class LiveBrokerTest(IsolatedAsyncioTestCase):
     async def test_live_arm_api_requires_confirmed_mock_reconciliation(self):
         from types import SimpleNamespace
         from starlette.requests import Request
-        from app.main import create_app
+        from tests.research_isolation import create_app
 
         settings = Settings(mode='live', live_trading_enabled=True,
                             api_access_token='test-token', live_allowed_symbols=('005930',))
@@ -240,7 +240,7 @@ class LiveBrokerTest(IsolatedAsyncioTestCase):
     async def test_live_orders_api_defaults_to_open_order_filter(self):
         from types import SimpleNamespace
         from httpx import ASGITransport, AsyncClient
-        from app.main import create_app
+        from tests.research_isolation import create_app
 
         settings = Settings(mode='live')
         app = create_app(settings)
@@ -260,7 +260,7 @@ class LiveBrokerTest(IsolatedAsyncioTestCase):
     async def test_manual_live_limit_test_api_requires_explicit_confirmation_and_stopped_engine(self):
         from fastapi import HTTPException
         from starlette.requests import Request
-        from app.main import LiveLimitOrderTestInput, create_app
+        from tests.research_isolation import LiveLimitOrderTestInput, create_app
         from types import SimpleNamespace
 
         settings = Settings(mode='live', live_trading_enabled=True,
@@ -339,7 +339,7 @@ class LiveBrokerTest(IsolatedAsyncioTestCase):
     async def test_live_account_api_reconciles_and_exposes_buying_power_read_only(self):
         from starlette.requests import Request
         from types import SimpleNamespace
-        from app.main import create_app
+        from tests.research_isolation import create_app
 
         settings = Settings(mode='live', live_trading_enabled=False)
         app = create_app(settings)
@@ -738,7 +738,7 @@ class LiveBrokerTest(IsolatedAsyncioTestCase):
         from fastapi import HTTPException
         from starlette.requests import Request
         from types import SimpleNamespace
-        from app.main import create_app
+        from tests.research_isolation import create_app
 
         settings = Settings(mode='live', live_trading_enabled=True,
                             api_access_token='test-token')
@@ -774,7 +774,7 @@ class LiveBrokerTest(IsolatedAsyncioTestCase):
         from fastapi import HTTPException
         from starlette.requests import Request
         from types import SimpleNamespace
-        from app.main import LiveLimitOrderTestInput, create_app
+        from tests.research_isolation import LiveLimitOrderTestInput, create_app
 
         settings = Settings(mode='live', live_trading_enabled=True,
                             api_access_token='test-token', live_allowed_symbols=('005930',))

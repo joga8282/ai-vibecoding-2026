@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="ko">
 
 <head>
@@ -11,8 +11,8 @@
     try { document.documentElement.dataset.theme = localStorage.getItem("trader-theme") || "dark"; }
     catch { document.documentElement.dataset.theme = "dark"; }
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=0.3.9">
-  <script src="/static/app.js?v=0.8.12" defer></script>
+  <link rel="stylesheet" href="/static/styles.css?v=0.3.11">
+  <script src="/static/app.js?v=0.8.14" defer></script>
 </head>
 
 <body>
@@ -317,6 +317,114 @@
         <p id="scalpSummary" class="muted">체결 기록이 쌓이면 날짜별로 비교합니다.</p>
         <div class="table-wrap"><table><thead><tr><th>날짜</th><th>상태</th><th>매수원가</th><th>실현손익</th><th>수익률</th></tr></thead><tbody id="scalpDays"></tbody></table></div>
         <p class="muted">수수료 포함 · 미청산은 수익률에서 제외 · 서버가 켜져 있어야 자동 청산됩니다.</p>
+      </section>
+      <section class="panel research-foundation" aria-labelledby="researchTitle">
+        <div class="panel-header">
+          <div><p class="eyebrow">PDF &amp; TIME SERIES RESEARCH</p><h2 id="researchTitle">성장산업 연구 공간</h2></div>
+          <span id="researchStatus" class="badge badge-muted" aria-live="polite">초기화 확인 중</span>
+        </div>
+        <p class="muted">연구 기능은 기존 매매 계좌와 분리되어 있습니다. PDF 페이지를 추출·검토하고, 이용 권한을 확인한 로컬 가격 CSV를 스냅샷으로 저장해 시점 특징과 기준선 백테스트를 실행할 수 있습니다. 자동 외부 데이터 수집과 모델 학습은 비활성 상태입니다.</p>
+        <div class="research-foundation-grid">
+          <article><strong>PDF 근거 분석</strong><span>텍스트·OCR 페이지 추출 및 수정 이력</span></article>
+          <article><strong>산업·종목 후보군</strong><span>추출 근거 확인 후 진행</span></article>
+          <article><strong>로컬 시계열</strong><span>CSV 스냅샷·특징·비용 반영 기준선</span></article>
+        </div>
+        <div class="research-upload-row">
+          <label for="researchPdfInput">산업 보고서 PDF</label>
+          <input id="researchPdfInput" type="file" accept="application/pdf,.pdf">
+          <button id="researchUploadButton" class="button button-primary" type="button">PDF 등록·분석</button>
+        </div>
+        <p id="researchUploadMessage" class="muted" aria-live="polite">텍스트 페이지는 직접 추출하고, 이미지 페이지는 한국어·영어 OCR을 시도합니다. OCR 결과는 원문과 대조해야 합니다.</p>
+        <div id="researchDocumentsList" class="research-documents-list"><p class="empty">등록된 연구 문서가 없습니다.</p></div>
+        <details class="research-industry-tools">
+          <summary>저장된 근거로 산업 평가 계산</summary>
+          <div class="research-backtest-controls">
+            <label>산업 식별자<input id="researchIndustryId" maxlength="100" placeholder="예: semiconductors"></label>
+            <label>평가 기준 시각<input id="researchIndustryAsOf" type="datetime-local"></label>
+            <button id="researchIndustryAssessButton" class="button" type="button">산업 평가 생성</button>
+          </div>
+          <p id="researchIndustryMessage" class="muted" aria-live="polite">여섯 차원 모두 근거가 있어야 종합 점수가 표시됩니다. 같은 원자료 그룹은 중복 계산하지 않습니다.</p>
+          <pre id="researchIndustryResult" class="research-result-json">평가 전</pre>
+        </details>
+        <details class="research-industry-tools">
+          <summary>검토 기업 연결과 후보 스냅샷</summary>
+          <div class="research-backtest-controls">
+            <label>종목 코드<input id="researchMappingSymbol" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6자리 코드"></label>
+            <label>산업 식별자<input id="researchMappingIndustry" maxlength="100"></label>
+            <label>검토한 근거 ID<input id="researchMappingEvidence" placeholder="예: 12,13"></label>
+            <label>연결 검토 상태<select id="researchMappingStatus"><option value="verified">확인 완료</option><option value="needs_review">재검토 필요</option><option value="rejected">제외</option></select></label>
+            <label>연결 기준 시각<input id="researchMappingAsOf" type="datetime-local"></label>
+            <label>공개 매출 노출 비율 (선택)<input id="researchMappingExposure" type="number" min="0" max="1" step="0.01"></label>
+            <label>노출 비율 근거 ID (선택)<input id="researchMappingExposureEvidence" type="number" min="1"></label>
+            <button id="researchMappingCreateButton" class="button" type="button">기업 연결 저장</button>
+          </div>
+          <p id="researchMappingMessage" class="muted" aria-live="polite">연결은 검토된 페이지 근거와 기준 시각으로 고정됩니다.</p>
+          <div class="research-backtest-controls">
+            <label>저장된 연결 ID<input id="researchUniverseMappingId" placeholder="기업 연결 생성 후 자동 입력"></label>
+            <label>후보 기준 시각<input id="researchUniverseAsOf" type="datetime-local"></label>
+            <label>자료 공개 시각<input id="researchUniverseDataAsOf" type="datetime-local"></label>
+            <label>투자가능성<select data-universe-check="investable"><option value="true">확인 통과</option><option value="false">미통과</option><option value="null">미확인</option></select></label>
+            <label>유동성<select data-universe-check="liquidity_pass"><option value="true">확인 통과</option><option value="false">미통과</option><option value="null">미확인</option></select></label>
+            <label>상장 이력<select data-universe-check="listing_history_pass"><option value="true">확인 통과</option><option value="false">미통과</option><option value="null">미확인</option></select></label>
+            <label>거래 상태<select data-universe-check="not_suspended"><option value="true">정상 확인</option><option value="false">정지</option><option value="null">미확인</option></select></label>
+            <label>재무 조건<select data-universe-check="financials_pass"><option value="true">확인 통과</option><option value="false">미통과</option><option value="null">미확인</option></select></label>
+            <button id="researchUniverseCreateButton" class="button" type="button">후보 스냅샷 생성</button>
+          </div>
+          <p id="researchUniverseMessage" class="muted" aria-live="polite">미확인 조건은 자동 제외됩니다. 이 화면의 수동 입력은 원자료 검토를 대신하지 않습니다.</p>
+          <pre id="researchUniverseResult" class="research-result-json">스냅샷 생성 전</pre>
+        </details>
+        <details class="research-timeseries-tools">
+          <summary>로컬 가격 CSV와 연구 분석</summary>
+          <p class="muted">가격 CSV 필수 열: <code>symbol,industry_id,day,close,available_at</code>. 선택 열: <code>adjusted_close,delisted,volume,limit_up,limit_down,dividend_per_share,open,high,low,is_benchmark</code>. 비교용 지수 행에는 is_benchmark=true를 기록하세요. volume은 주식 수이며, 거래량 제한 체결을 선택하면 모든 가격 행에 volume이 필요합니다. 종가 체결·일중 저가 평가는 합성 가정이며 주문장 대기열은 모형화하지 않습니다. 재무 품질 전략에는 재무 CSV를 추가하세요: <code>symbol,period_end,available_at,net_income,operating_cash_flow,debt_to_equity,price_to_earnings</code>. 당시 이용 가능했던 자료 버전만 등록하세요.</p>
+          <div class="research-timeseries-grid">
+            <label>스냅샷 이름<input id="researchDatasetName" maxlength="120" value="가격 데이터"></label>
+            <label>자료 출처<input id="researchDatasetSource" maxlength="120" placeholder="공급원·자료 묶음"></label>
+            <label class="research-timeseries-wide">권리·제공 조건 메모<input id="researchDatasetRightsNote" maxlength="1000" placeholder="라이선스 또는 이용 근거 기록"></label>
+            <label class="research-timeseries-wide">가격 CSV<input id="researchPriceCsv" type="file" accept=".csv,text/csv"></label>
+            <label class="research-timeseries-wide">재무 CSV (선택)<input id="researchFinancialCsv" type="file" accept=".csv,text/csv"></label>
+            <label class="research-rights-confirm"><input id="researchRightsConfirmed" type="checkbox"> 이 자료를 이 연구 목적으로 사용할 권한을 확인했습니다.</label>
+          </div>
+          <div class="research-upload-row"><button id="researchDatasetUploadButton" class="button button-primary" type="button">로컬 스냅샷 저장</button><span id="researchDatasetMessage" class="muted" aria-live="polite"></span></div>
+          <div class="research-backtest-controls">
+            <label>가격 스냅샷<select id="researchDatasetSelect"><option value="">스냅샷을 먼저 등록하세요</option></select></label>
+            <label>특징 기준일<input id="researchFeatureAsOf" type="date"></label>
+            <label>특징 룩백 일수<input id="researchFeatureLookback" type="number" min="2" max="500" value="60"></label>
+            <button id="researchFeatureButton" class="button" type="button">시점 특징 계산</button>
+            <label>시작 현금<input id="researchInitialCash" type="number" min="1" value="1000000"></label>
+            <label>룩백 일수<input id="researchLookback" type="number" min="2" max="500" value="20"></label>
+            <label>보유 일수<input id="researchHoldDays" type="number" min="1" max="250" value="5"></label>
+            <label>편도 비용 합산률<input id="researchCostRate" type="number" min="0" max="0.99" step="0.0001" value="0.002"></label>
+            <button id="researchBacktestButton" class="button" type="button">기준선 백테스트 실행</button>
+            <label>전략 비교<select id="researchBacktestStrategy"><option value="leader">주도주 바스켓</option><option value="industry_equal">산업 동일가중</option><option value="market_index">시장 지수</option><option value="laggard_gap">후발주 격차 단독</option><option value="laggard_quality">후발주 격차 + 재무 품질</option></select></label>
+            <label>재무 자료 최대 경과일<input id="researchFinancialMaxAge" type="number" min="1" max="3650" value="550"></label>
+            <label>최대 부채/자본<input id="researchMaxDebtEquity" type="number" min="0" max="100" step="0.1" value="2"></label>
+            <label>최대 PER<input id="researchMaxPe" type="number" min="0.01" max="10000" step="0.1" value="50"></label>
+            <label>체결 가정<select id="researchExecutionModel"><option value="cost_only">비용만 반영</option><option value="volume_limited">주식 수·거래량·가격제한</option></select></label>
+            <label>일일 거래량 참여율 %<input id="researchVolumeParticipation" type="number" min="0.01" max="100" step="0.01" value="1"></label>
+            <label>매도 거래세율<input id="researchSellTaxRate" type="number" min="0" max="0.99" step="0.0001" value="0.002"></label>
+            <label>신호 후 진입 지연 거래일<input id="researchEntryDelay" type="number" min="1" max="10" value="1"></label>
+            <label>주도주 선정 구간<input id="researchRecoveryLookback" type="number" min="2" max="500" value="60"></label>
+            <label>회복 관찰 기간<input id="researchRecoveryHorizon" type="number" min="1" max="252" value="60"></label>
+            <label>주도주 바스켓 수<input id="researchRecoveryLeaders" type="number" min="1" max="20" value="1"></label>
+            <button id="researchRecoveryButton" class="button" type="button">후발주 회복 라벨 계산</button>
+            <pre id="researchRecoveryResult" class="research-result-json">계산 전</pre>
+            <label>모델 학습 룩백<input id="researchModelLookback" type="number" min="2" max="500" value="60"></label>
+            <label>주도주 정답 기간<input id="researchModelHorizon" type="number" min="5" max="252" value="60"></label>
+                        <label>모델 과제<select id="researchModelTask"><option value="leader">주도주 예측</option><option value="laggard_recovery">후발주 회복</option></select></label>
+            <label class="research-rights-confirm"><input id="researchModelUsePdf" type="checkbox"> PDF 산업 평가 특성 포함</label>
+            <button id="researchModelTrainButton" class="button" type="button">ML 후보 학습·시간순 평가</button>
+            <label>관측 기준 룩백<input id="researchPaperLookback" type="number" min="2" max="500" value="60"></label>
+            <label>산업별 기록 종목 수<input id="researchPaperTopK" type="number" min="1" max="100" value="3"></label>
+            <button id="researchPaperObserveButton" class="button" type="button">격리 연구 관측 저장</button>
+            <label>관측 기록 ID<input id="researchPaperObservationId" placeholder="관측 후 자동 입력"></label>
+            <label>후속 평가 기간<input id="researchPaperOutcomeHorizon" type="number" min="5" max="252" value="60"></label>
+            <button id="researchPaperOutcomeButton" class="button" type="button">성숙 결과 기록</button>
+          </div>
+          <p id="researchBacktestMessage" class="muted" aria-live="polite">결과는 분석 실행 이력으로 연구 DB에 저장됩니다. 관측 기록은 기존 PAPER 계좌·주문과 분리됩니다. ML 모델은 후보로만 저장되며 승인 예측이나 주문에 연결되지 않습니다. 합성·불완전 자료의 결과는 실증 성과가 아닙니다.</p>
+          <div id="researchAnalysisRuns" class="research-documents-list"><p class="empty">저장된 분석 실행이 없습니다.</p></div>
+          <h3>격리 연구 PAPER 관측</h3>
+          <div id="researchPaperObservations" class="research-documents-list"><p class="empty">저장된 관측이 없습니다.</p></div>
+        </details>
       </section>
       <section class="weekly-report panel" aria-labelledby="weeklyReportTitle">
         <div class="panel-header weekly-report-header">

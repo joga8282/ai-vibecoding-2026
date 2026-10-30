@@ -491,7 +491,7 @@ class SwingTest(IsolatedAsyncioTestCase):
         self.assertEqual(self.auto.report()['days'][0]['profit'], '50')
 
     async def test_manual_close_api_serializes_orders_and_reports_conflict(self):
-        from app.main import create_app
+        from tests.research_isolation import create_app
         from starlette.requests import Request
         from fastapi import HTTPException
         await self.setup_swing()

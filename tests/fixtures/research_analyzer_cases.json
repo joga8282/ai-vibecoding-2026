@@ -1,0 +1,15 @@
+{
+  "description": "Synthetic labeled stage-one retrieval cases; not investment or production semantic accuracy evidence.",
+  "cases": [
+    {"id":"semiconductor-ko","input":{"pages":[{"page":1,"text":"반도체 수요와 이익 전망에 관한 가상 자료다."}]},"industries":["semiconductors"],"companies":[]},
+    {"id":"battery-and-auto","input":{"pages":[{"page":1,"text":"전기차와 이차전지의 공급 경쟁을 다룬 가상 자료다."}]},"industries":["automotive","batteries"],"companies":[]},
+    {"id":"biopharma","input":{"pages":[{"page":2,"text":"신약 특허와 제약 규제에 관한 가상 자료다."}]},"industries":["biopharma"],"companies":[]},
+    {"id":"robotics-en","input":{"pages":[{"page":1,"text":"Robotics demand outlook in a synthetic report."}]},"industries":["robotics"],"companies":[]},
+    {"id":"power","input":{"pages":[{"page":3,"text":"변압기와 전력망의 공급에 관한 가상 자료다."}]},"industries":["power_equipment"],"companies":[]},
+    {"id":"ship-defense","input":{"pages":[{"page":1,"text":"선박과 방산의 전망을 다룬 가상 자료다."}]},"industries":["shipbuilding","defense"],"companies":[]},
+    {"id":"known-company","input":{"pages":[{"page":1,"text":"가상기업알파의 반도체 사업을 언급한 가상 자료다."}],"companies":[{"symbol":"SYNTH-A","name":"가상기업알파"}]},"industries":["semiconductors"],"companies":["SYNTH-A"]},
+    {"id":"no-explicit-industry","input":{"pages":[{"page":1,"text":"수요가 증가한다는 표현만 있으며 어떤 산업인지는 명시하지 않는다."}]},"industries":[],"companies":[]},
+    {"id":"ascii-token-boundary","input":{"pages":[{"page":1,"text":"HBMfake is an unrelated synthetic identifier."}]},"industries":[],"companies":[]},
+    {"id":"empty-page","input":{"pages":[{"page":1,"text":""}]},"industries":[],"companies":[]}
+  ]
+}

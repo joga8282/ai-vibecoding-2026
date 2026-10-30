@@ -6,8 +6,15 @@ __pycache__/
 # Paper trader local state and secrets
 .env
 data/
+.tools/
+/pdf/
 tmp*/
 tests/.paper-trader-*.db
+tests/.*.db
+tests/.*.db-journal
+tests/.*.db-wal
+tests/.*.db-shm
+.research-app-test-*/
 
 # C extensions
 *.so

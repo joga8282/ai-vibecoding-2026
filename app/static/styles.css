@@ -295,6 +295,278 @@ h2 {
   margin-bottom: 20px;
 }
 
+.research-foundation > .muted {
+  margin-top: 12px;
+}
+
+.research-foundation-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.research-foundation-grid article {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.research-foundation-grid span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.research-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 18px;
+}
+
+.research-upload-row label {
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.research-upload-row input {
+  max-width: min(100%, 440px);
+  color: var(--muted);
+}
+
+.research-documents-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.research-timeseries-tools {
+  margin-top: 22px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.research-industry-tools {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.research-industry-tools > summary,
+.research-claim-editor > summary,
+[data-document-metadata] > summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.research-metadata-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  align-items: end;
+  margin-top: 12px;
+}
+
+.research-metadata-form label,
+.research-claim-editor label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.research-claim-editor {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  align-items: end;
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.research-claim-editor > summary,
+.research-claim-editor > p {
+  grid-column: 1 / -1;
+}
+
+.research-result-json {
+  max-height: 420px;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 11px;
+}
+
+.research-timeseries-tools > summary {
+  cursor: pointer;
+  font-weight: 750;
+}
+
+.research-timeseries-grid,
+.research-backtest-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  align-items: end;
+  margin-top: 16px;
+}
+
+.research-timeseries-grid label,
+.research-backtest-controls label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.research-timeseries-grid input,
+.research-backtest-controls input,
+.research-backtest-controls select {
+  width: 100%;
+  min-width: 0;
+}
+
+.research-timeseries-wide,
+.research-rights-confirm {
+  grid-column: 1 / -1;
+}
+
+.research-rights-confirm {
+  display: flex !important;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
+
+.research-rights-confirm input {
+  width: auto;
+}
+
+.research-timeseries-tools code {
+  white-space: normal;
+}
+
+.research-timeseries-tools pre {
+  max-height: 420px;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 11px;
+}
+
+.research-document-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.research-document-row small {
+  display: block;
+  color: var(--muted);
+  margin-top: 5px;
+}
+
+.research-evidence-list {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--inset);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.research-evidence-page {
+  display: grid;
+  gap: 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.research-evidence-heading,
+.research-evidence-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.research-evidence-heading span,
+.research-evidence-source summary,
+.research-evidence-actions details summary {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.research-evidence-page label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.research-evidence-page textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 110px;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  resize: vertical;
+}
+
+.research-evidence-page [data-evidence-note] {
+  min-height: 52px;
+  font-family: inherit;
+}
+
+.research-evidence-source pre,
+[data-evidence-history-list] pre {
+  max-height: 180px;
+  overflow: auto;
+  padding: 9px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+[data-evidence-history-list] {
+  padding-left: 22px;
+}
+
+[data-evidence-history-list] li {
+  margin: 8px 0;
+}
+
+[data-evidence-history-list] small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+}
+
 .account-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -702,6 +974,12 @@ h2 {
 @media (max-width: 680px) {
   .strategy-grid {
     grid-template-columns: 1fr;
+  }
+  .research-foundation-grid {
+    grid-template-columns: 1fr;
+  }
+  .research-document-row {
+    flex-direction: column;
   }
   .diagnostics-grid,
   .diagnostic-details {

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from httpx import ASGITransport, AsyncClient
 
-from app.main import create_app
+from tests.research_isolation import create_app
 from app.models import Currency, Order, OrderStatus, Position, Quote, Side
 from app.risk import LiveRiskManager
 from tests import test_live_allocation, test_live_dashboard, test_live_limits

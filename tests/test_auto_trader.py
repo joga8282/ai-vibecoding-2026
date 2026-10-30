@@ -137,7 +137,7 @@ class AutoTraderTest(IsolatedAsyncioTestCase):
         self.assertFalse(self.broker.orders)
 
     async def test_app_start_stop_and_restart_are_paper_only(self):
-        from app.main import create_app
+        from tests.research_isolation import create_app
         from starlette.requests import Request
         settings = replace(self.engine.settings, auto_start=False)
         app = create_app(settings)

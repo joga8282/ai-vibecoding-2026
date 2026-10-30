@@ -1,4 +1,5 @@
 const API = "/api/v1";
+const RESEARCH_API = "/api/research";
 const $ = (selector) => document.querySelector(selector);
 
 const state = {
@@ -57,6 +58,195 @@ async function request(path, options = {}, allowSessionRefresh = true) {
     ? `서버가 요청을 처리하지 못했습니다 (${response.status}). 잠시 후 다시 조회해 주세요.`
     : `요청 실패 (${response.status})`));
   return payload;
+}
+
+async function loadResearchFoundation() {
+  const badge = $("#researchStatus");
+  if (!badge) return;
+  try {
+    const result = await request(`${RESEARCH_API}/status`);
+    badge.textContent = result.status === "ready"
+      ? `기반 준비됨 · OCR ${result.ocr_available ? "사용 가능" : "설치 필요"} · worker ${result.worker_running ? "실행 중" : "중지"}`
+      : "초기화 필요";
+    badge.className = `badge ${result.status === "ready" ? "badge-ok" : "badge-muted"}`;
+  } catch (error) {
+    badge.textContent = "상태 확인 실패";
+    badge.className = "badge badge-error";
+    badge.title = error.message;
+  }
+}
+
+const researchJobLabels = {
+  queued: "분석 대기",
+  running: "분석 중",
+  needs_review: "검토 필요 · OCR 확인",
+  ocr_extracted: "OCR 추출 · 원문 대조 필요",
+  succeeded: "추출 완료",
+  failed: "분석 실패",
+  cancelled: "취소됨",
+};
+
+async function loadResearchDocuments() {
+  const container = $("#researchDocumentsList");
+  if (!container) return;
+  try {
+    const result = await request(`${RESEARCH_API}/documents`);
+    // Keep open evidence editors mounted while the five-second document poll runs.
+    if (container.querySelector("details[open]")) return;
+    const documents = result.items || [];
+    container.innerHTML = documents.length ? documents.map(document => `
+      <article class="research-document-row">
+        <div><strong>${escapeHtml(document.title || "제목 없음 · 문서 식별 ${document.id.slice(0, 8)}")}</strong>
+          <small>${Number(document.page_count)}페이지 · ${escapeHtml(researchJobLabels[document.status] || document.status)} · ${escapeHtml(document.created_at)}</small>
+          <details data-document-metadata="${escapeHtml(document.id)}"><summary>발행 시점·출처 정보</summary>
+            <div class="research-metadata-form">
+              <label>발행기관<input data-doc-publisher maxlength="200" value="${escapeHtml(document.publisher || "")}"></label>
+              <label>발행 시각<input data-doc-published type="datetime-local" value="${escapeHtml(document.published_at ? new Date(document.published_at).toISOString().slice(0, 16) : "")}"></label>
+              <label>이용 가능 시각<input data-doc-available type="datetime-local" value="${escapeHtml(document.available_at ? new Date(document.available_at).toISOString().slice(0, 16) : "")}"></label>
+              <button class="button" type="button" data-save-document-meta="${escapeHtml(document.id)}">시점 정보 저장</button>
+              <details data-document-metadata-history="${escapeHtml(document.id)}"><summary>수정 이력</summary><ol data-document-metadata-history-list></ol></details>
+            </div>
+          </details>
+          <details data-research-document-details><summary>페이지 근거 검토</summary><div class="research-evidence-list" data-research-evidence="${escapeHtml(document.id)}">열면 추출 근거를 불러옵니다.</div></details>
+        </div>
+        <span class="badge ${document.status === "extracted" ? "badge-ok" : document.status === "failed" ? "badge-error" : "badge-muted"}">${escapeHtml(researchJobLabels[document.status] || document.status)}</span>
+      </article>`).join("") : '<p class="empty">등록된 연구 문서가 없습니다.</p>';
+  } catch (error) {
+    container.innerHTML = `<p class="recommendation-error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+async function loadResearchDatasets() {
+  const select = $("#researchDatasetSelect");
+  const runsBox = $("#researchAnalysisRuns");
+  const observationsBox = $("#researchPaperObservations");
+  if (!select || !runsBox || !observationsBox) return;
+  try {
+    const [datasets, runs, observations] = await Promise.all([
+      request(`${RESEARCH_API}/datasets/price-snapshots`),
+      request(`${RESEARCH_API}/analysis-runs`),
+      request(`${RESEARCH_API}/paper-observations`),
+    ]);
+    const previous = select.value;
+    select.innerHTML = '<option value="">가격 스냅샷 선택</option>' + (datasets.items || []).map(item =>
+      `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)} · ${Number(item.row_count).toLocaleString("ko-KR")}행 · ${escapeHtml(item.created_at)}</option>`
+    ).join("");
+    if ((datasets.items || []).some(item => item.id === previous)) select.value = previous;
+    runsBox.innerHTML = (runs.items || []).length ? runs.items.map(run => `
+      <article class="research-document-row"><div><strong>${escapeHtml(run.kind)}</strong>
+        <small>${escapeHtml(run.created_at)} · 자료 ${escapeHtml(run.dataset_id.slice(0, 8))} · ${escapeHtml(run.input_sha256.slice(0, 12))}</small>
+        <details data-analysis-run="${escapeHtml(run.id)}"><summary>저장된 결과 보기</summary><pre>결과 불러오기</pre></details>
+      </div></article>`).join("") : '<p class="empty">저장된 분석 실행이 없습니다.</p>';
+    observationsBox.innerHTML = (observations.items || []).length ? observations.items.map(item => `
+      <article class="research-document-row"><div><strong>${escapeHtml(item.method)} · ${escapeHtml(item.as_of)}</strong>
+        <small>${escapeHtml(item.created_at)} · ${escapeHtml(item.input_sha256.slice(0, 12))}</small>
+        <button class="button" type="button" data-select-paper-observation="${escapeHtml(item.id)}">후속 평가 대상으로 선택</button>
+        <details data-paper-observation="${escapeHtml(item.id)}"><summary>기록·성과 보기</summary><pre>관측 불러오기</pre></details>
+      </div></article>`).join("") : '<p class="empty">저장된 관측이 없습니다.</p>';
+  } catch (error) {
+    runsBox.innerHTML = `<p class="recommendation-error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function parseCsvRow(line) {
+  const cells = [];
+  let value = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const char = line[i];
+    if (char === '"' && quoted && line[i + 1] === '"') { value += '"'; i += 1; }
+    else if (char === '"') quoted = !quoted;
+    else if (char === "," && !quoted) { cells.push(value.trim()); value = ""; }
+    else value += char;
+  }
+  if (quoted) throw new Error("CSV 따옴표가 닫히지 않았습니다.");
+  cells.push(value.trim());
+  return cells;
+}
+
+function parseResearchPriceCsv(text) {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter(line => line.trim());
+  if (lines.length < 4 || lines.length > 50001) throw new Error("CSV는 헤더와 3~50,000개 데이터 행을 포함해야 합니다.");
+  const headers = parseCsvRow(lines[0]).map(header => header.toLowerCase());
+  const required = ["symbol", "industry_id", "day", "close", "available_at"];
+  const indexes = Object.fromEntries(required.map(name => [name, headers.indexOf(name)]));
+  if (required.some(name => indexes[name] < 0)) throw new Error(`CSV 헤더에 ${required.join(", ")} 열이 필요합니다.`);
+  const suspendedIndex = headers.indexOf("suspended");
+  const delistedIndex = headers.indexOf("delisted");
+  const adjustedCloseIndex = headers.indexOf("adjusted_close");
+  const volumeIndex = headers.indexOf("volume");
+  const limitUpIndex = headers.indexOf("limit_up");
+  const limitDownIndex = headers.indexOf("limit_down");
+  const dividendIndex = headers.indexOf("dividend_per_share");
+  const openIndex = headers.indexOf("open");
+  const highIndex = headers.indexOf("high");
+  const lowIndex = headers.indexOf("low");
+  const benchmarkIndex = headers.indexOf("is_benchmark");
+  return lines.slice(1).map((line, rowIndex) => {
+    const cells = parseCsvRow(line);
+    const close = Number(cells[indexes.close]);
+    if (!Number.isFinite(close) || close <= 0) throw new Error(`${rowIndex + 2}행의 close 값이 올바르지 않습니다.`);
+    const adjustedCloseText = adjustedCloseIndex < 0 ? "" : cells[adjustedCloseIndex];
+    const adjustedClose = adjustedCloseText === "" ? null : Number(adjustedCloseText);
+    if (adjustedClose !== null && (!Number.isFinite(adjustedClose) || adjustedClose <= 0)) {
+      throw new Error(`${rowIndex + 2}행의 adjusted_close 값이 올바르지 않습니다.`);
+    }
+    const suspended = suspendedIndex >= 0 && ["1", "true", "yes", "y"].includes((cells[suspendedIndex] || "").toLowerCase());
+    const delisted = delistedIndex >= 0 && ["1", "true", "yes", "y"].includes((cells[delistedIndex] || "").toLowerCase());
+    const volumeText = volumeIndex < 0 ? "" : cells[volumeIndex];
+    const volume = volumeText === "" ? null : Number(volumeText);
+    if (volume !== null && (!Number.isSafeInteger(volume) || volume < 0)) throw new Error("Invalid share volume in CSV row " + (rowIndex + 2));
+    const limitUp = limitUpIndex >= 0 && ["1", "true", "yes", "y"].includes((cells[limitUpIndex] || "").toLowerCase());
+    const limitDown = limitDownIndex >= 0 && ["1", "true", "yes", "y"].includes((cells[limitDownIndex] || "").toLowerCase());
+    const isBenchmark = benchmarkIndex >= 0 && ["1", "true", "yes", "y"].includes((cells[benchmarkIndex] || "").toLowerCase());
+    if (limitUp && limitDown) throw new Error("CSV row " + (rowIndex + 2) + " cannot be both limit-up and limit-down");
+    const dividendText = dividendIndex < 0 ? "" : cells[dividendIndex];
+    const dividend = dividendText === "" ? 0 : Number(dividendText);
+    if (!Number.isFinite(dividend) || dividend < 0) throw new Error("Invalid per-share dividend in CSV row " + (rowIndex + 2));
+    const ohlcIndexes = {open: openIndex, high: highIndex, low: lowIndex};
+    const ohlc = Object.fromEntries(Object.entries(ohlcIndexes).map(([name, index]) => {
+      const text = index < 0 ? "" : cells[index];
+      return [name, text === "" ? null : Number(text)];
+    }));
+    const hasSomeOhlc = Object.values(ohlc).some(value => value !== null);
+    if (hasSomeOhlc && Object.values(ohlc).some(value => !Number.isFinite(value) || value <= 0)) {
+      throw new Error("OHLC fields must all be positive values in CSV row " + (rowIndex + 2));
+    }
+    if (hasSomeOhlc && (ohlc.high < Math.max(ohlc.open, close, ohlc.low) || ohlc.low > Math.min(ohlc.open, close, ohlc.high))) {
+      throw new Error("Inconsistent OHLC values in CSV row " + (rowIndex + 2));
+    }
+    if (delisted && suspended) throw new Error(`${rowIndex + 2}?됱? delisted? suspended瑜??숈떆???ъ슜?????놁뒿?덈떎.`);
+    return {
+      symbol: cells[indexes.symbol], industry_id: cells[indexes.industry_id],
+      day: cells[indexes.day], close, adjusted_close: adjustedClose,
+      available_at: cells[indexes.available_at], suspended, delisted, volume,
+      limit_up: limitUp, limit_down: limitDown, dividend_per_share: dividend,
+      ...ohlc, is_benchmark: isBenchmark,
+    };
+  });
+}
+
+function parseResearchFinancialCsv(text) {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter(line => line.trim());
+  if (lines.length < 2 || lines.length > 50001) throw new Error("재무 CSV는 헤더와 1~50,000개 데이터 행이 필요합니다.");
+  const headers = parseCsvRow(lines[0]).map(header => header.toLowerCase());
+  const required = ["symbol", "period_end", "available_at", "net_income", "operating_cash_flow", "debt_to_equity", "price_to_earnings"];
+  const indexes = Object.fromEntries(required.map(name => [name, headers.indexOf(name)]));
+  if (required.some(name => indexes[name] < 0)) throw new Error(`재무 CSV 헤더에 ${required.join(", ")} 열이 필요합니다.`);
+  return lines.slice(1).map((line, rowIndex) => {
+    const cells = parseCsvRow(line);
+    const values = ["net_income", "operating_cash_flow", "debt_to_equity", "price_to_earnings"];
+    if (required.some(name => !cells[indexes[name]])) throw new Error(`${rowIndex + 2}행의 필수 재무 값이 비어 있습니다.`);
+    const numeric = Object.fromEntries(values.map(name => [name, Number(cells[indexes[name]])]));
+    if (values.some(name => !Number.isFinite(numeric[name])) || numeric.debt_to_equity < 0 || numeric.price_to_earnings <= 0) {
+      throw new Error(`${rowIndex + 2}행의 재무 수치가 올바르지 않습니다.`);
+    }
+    return {
+      symbol: cells[indexes.symbol], period_end: cells[indexes.period_end], available_at: cells[indexes.available_at],
+      net_income: numeric.net_income, operating_cash_flow: numeric.operating_cash_flow,
+      debt_to_equity: numeric.debt_to_equity, price_to_earnings: numeric.price_to_earnings,
+    };
+  });
 }
 
 function toast(message, error = false) {
@@ -1150,6 +1340,470 @@ document.querySelectorAll("[data-report-period]").forEach((button) => {
     await loadWeeklyReport();
   });
 });
+$("#researchUploadButton").addEventListener("click", async () => {
+  const input = $("#researchPdfInput");
+  const file = input.files?.[0];
+  const message = $("#researchUploadMessage");
+  const button = $("#researchUploadButton");
+  if (!file) {
+    message.textContent = "먼저 PDF 파일을 선택하세요.";
+    return;
+  }
+  if (file.size > 32 * 1024 * 1024) {
+    message.textContent = "PDF 파일은 32MB 이하여야 합니다.";
+    return;
+  }
+  button.disabled = true;
+  message.textContent = "PDF를 등록하고 페이지별 텍스트를 추출합니다.";
+  try {
+    const result = await request(`${RESEARCH_API}/documents`, {
+      method: "POST",
+      headers: { "Content-Type": "application/pdf" },
+      body: file,
+    });
+    message.textContent = result.duplicate
+      ? `이미 등록된 문서입니다 · ${result.page_count}페이지`
+      : `등록 완료 · ${result.page_count}페이지 · 작업 ${result.job_id.slice(0, 8)}`;
+    await loadResearchDocuments();
+  } catch (error) {
+    message.textContent = error.message;
+    toast(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#researchDatasetUploadButton").addEventListener("click", async () => {
+  const message = $("#researchDatasetMessage");
+  const file = $("#researchPriceCsv").files?.[0];
+  const financialFile = $("#researchFinancialCsv").files?.[0];
+  const button = $("#researchDatasetUploadButton");
+  if (!file) { message.textContent = "가격 CSV 파일을 선택하세요."; return; }
+  if (file.size > 12 * 1024 * 1024) { message.textContent = "CSV 파일은 12MB 이하여야 합니다."; return; }
+  if (financialFile && financialFile.size > 12 * 1024 * 1024) { message.textContent = "재무 CSV 파일은 12MB 이하여야 합니다."; return; }
+  if (!$("#researchRightsConfirmed").checked) { message.textContent = "자료의 연구 이용 권한을 확인한 뒤 체크하세요."; return; }
+  const source = $("#researchDatasetSource").value.trim();
+  const rightsNote = $("#researchDatasetRightsNote").value.trim();
+  if (!source || rightsNote.length < 10) { message.textContent = "자료 출처와 권리 근거를 입력하세요."; return; }
+  button.disabled = true;
+  message.textContent = "CSV 형식과 시점 데이터를 확인하고 연구 스냅샷을 저장합니다.";
+  try {
+    const bars = parseResearchPriceCsv(await file.text());
+    const financials = financialFile ? parseResearchFinancialCsv(await financialFile.text()) : [];
+    const result = await request(`${RESEARCH_API}/datasets/price-snapshots`, {
+      method: "POST",
+      body: JSON.stringify({
+        name: $("#researchDatasetName").value.trim() || file.name,
+        source_label: source, rights_confirmed: true, rights_note: rightsNote, bars, financials,
+      }),
+    });
+    message.textContent = result.duplicate
+      ? `동일 스냅샷이 이미 저장되어 있습니다 · ${Number(result.dataset.row_count).toLocaleString("ko-KR")}행`
+      : `스냅샷 저장 완료 · ${Number(result.dataset.row_count).toLocaleString("ko-KR")}행 · SHA-256 ${result.dataset.sha256.slice(0, 16)}`;
+    await loadResearchDatasets();
+    $("#researchDatasetSelect").value = result.dataset.id;
+  } catch (error) {
+    message.textContent = error.message;
+    toast(error.message, true);
+  } finally { button.disabled = false; }
+});
+
+$("#researchFeatureButton").addEventListener("click", async () => {
+  const datasetId = $("#researchDatasetSelect").value;
+  const asOf = $("#researchFeatureAsOf").value;
+  const message = $("#researchBacktestMessage");
+  if (!datasetId || !asOf) { message.textContent = "가격 스냅샷과 특징 기준일을 선택하세요."; return; }
+  const button = $("#researchFeatureButton"); button.disabled = true;
+  try {
+    const result = await request(`${RESEARCH_API}/features/runs`, {
+      method: "POST",
+      body: JSON.stringify({
+        dataset_id: datasetId, idempotency_key: `features-${crypto.randomUUID()}`,
+        as_of: asOf, lookback: Number($("#researchFeatureLookback").value),
+      }),
+    });
+    message.textContent = `시점 특징 ${result.items.length}개 저장 완료 · 실행 ${result.run_id.slice(0, 8)}. 상세 결과는 아래 이력에서 확인하세요.`;
+    await loadResearchDatasets();
+  } catch (error) { message.textContent = error.message; toast(error.message, true); }
+  finally { button.disabled = false; }
+});
+
+$("#researchBacktestButton").addEventListener("click", async () => {
+  const datasetId = $("#researchDatasetSelect").value;
+  const message = $("#researchBacktestMessage");
+  if (!datasetId) { message.textContent = "가격 스냅샷을 선택하세요."; return; }
+  const button = $("#researchBacktestButton"); button.disabled = true;
+  const totalCost = Number($("#researchCostRate").value);
+  try {
+    const result = await request(`${RESEARCH_API}/backtests`, {
+      method: "POST",
+      body: JSON.stringify({
+        dataset_id: datasetId, idempotency_key: `backtest-${crypto.randomUUID()}`,
+        initial_cash: Number($("#researchInitialCash").value),
+        lookback: Number($("#researchLookback").value),
+        hold_days: Number($("#researchHoldDays").value),
+        fee_rate: totalCost / 2, slippage_rate: totalCost / 2,
+        strategy: $("#researchBacktestStrategy").value,
+          max_financial_age_days: Number($("#researchFinancialMaxAge").value),
+          max_debt_to_equity: Number($("#researchMaxDebtEquity").value),
+          max_price_to_earnings: Number($("#researchMaxPe").value),
+          execution_model: $("#researchExecutionModel").value,
+          max_volume_participation: Number($("#researchVolumeParticipation").value) / 100,
+          sell_tax_rate: Number($("#researchSellTaxRate").value),
+          entry_delay_sessions: Number($("#researchEntryDelay").value),
+      }),
+    });
+    const summary = result.result;
+    message.textContent = `완료 · 거래 ${summary.trades.length}건 · 누적 ${(summary.total_return * 100).toFixed(2)}% · 최대낙폭 ${(summary.max_drawdown * 100).toFixed(2)}% · 부분체결 ${summary.partial_fills || 0}회 · 미체결 ${summary.unfilled_orders || 0}회 · 배당 ${Math.round(summary.dividends_received || 0)} · 매도세 ${Math.round(summary.sell_taxes || 0)} · 재무 필터 제외 ${summary.quality_rejected_candidates || 0}회 (자료 누락/노후 ${summary.missing_financial_candidates || 0}회) · 실행 ${result.run_id.slice(0, 8)} (연구 기준선이며 실증 수익이 아닙니다)`;
+    await loadResearchDatasets();
+  } catch (error) { message.textContent = error.message; toast(error.message, true); }
+  finally { button.disabled = false; }
+});
+
+$("#researchRecoveryButton").addEventListener("click", async () => {
+  const datasetId = $("#researchDatasetSelect").value;
+  const message = $("#researchBacktestMessage");
+  if (!datasetId) { message.textContent = "가격 스냅샷을 먼저 선택하세요."; return; }
+  const button = $("#researchRecoveryButton"); button.disabled = true;
+  const totalCost = Number($("#researchCostRate").value);
+  try {
+    const result = await request(`${RESEARCH_API}/recovery-labels/runs`, {
+      method: "POST", body: JSON.stringify({
+        dataset_id: datasetId,
+        idempotency_key: `recovery-${crypto.randomUUID()}`,
+        lookback: Number($("#researchRecoveryLookback").value),
+        horizon: Number($("#researchRecoveryHorizon").value),
+        leaders_per_industry: Number($("#researchRecoveryLeaders").value),
+        fee_rate: totalCost / 2, slippage_rate: totalCost / 2,
+      }),
+    });
+    const recovered = result.items.filter(item => item.recovered).length;
+    const gapNarrowed = result.items.filter(item => item.gap_narrowed).length;
+    $("#researchRecoveryResult").textContent = JSON.stringify({
+      run_id: result.run_id,
+      label_count: result.items.length,
+      recovered_count: recovered,
+      gap_narrowed_count: gapNarrowed,
+      preview: result.items.slice(0, 20),
+    }, null, 2);
+    message.textContent = `후발주 회복 평가 완료 · 표본 ${result.items.length}개 · 회복 ${recovered}개 · 분석 실행 ${result.run_id.slice(0, 8)}`;
+    await loadResearchDatasets();
+  } catch (error) { message.textContent = error.message; toast(error.message, true); }
+  finally { button.disabled = false; }
+});
+
+$("#researchModelTrainButton").addEventListener("click", async () => {
+  const datasetId = $("#researchDatasetSelect").value;
+  const message = $("#researchBacktestMessage");
+  if (!datasetId) { message.textContent = "가격 스냅샷을 선택하세요."; return; }
+  const button = $("#researchModelTrainButton"); button.disabled = true;
+  const totalCost = Number($("#researchCostRate").value);
+  try {
+    const result = await request(`${RESEARCH_API}/training-runs`, {
+      method: "POST", body: JSON.stringify({
+        dataset_id: datasetId, idempotency_key: `candidate-${crypto.randomUUID()}`,
+        lookback: Number($("#researchModelLookback").value),
+        horizon: Number($("#researchModelHorizon").value),
+        fee_rate: totalCost / 2, slippage_rate: totalCost / 2,
+        task: $("#researchModelTask").value,
+        leaders_per_industry: Number($("#researchRecoveryLeaders").value),
+        include_pdf_features: $("#researchModelUsePdf").checked,
+      }),
+    });
+    const candidate = result.candidate;
+    message.textContent = `후보 평가 저장 · 표본 train/validation/test ${candidate.train_samples}/${candidate.validation_samples}/${candidate.test_samples} · 테스트 정확도 ${candidate.test_accuracy} · 상위 20% 정밀도 ${candidate.test_top_k_precision} · 상태 ${candidate.status} (활성화 안 됨)`;
+    await loadResearchDatasets();
+  } catch (error) { message.textContent = error.message; toast(error.message, true); }
+  finally { button.disabled = false; }
+});
+
+$("#researchPaperObserveButton").addEventListener("click", async () => {
+  const datasetId = $("#researchDatasetSelect").value;
+  const asOf = $("#researchFeatureAsOf").value;
+  const message = $("#researchBacktestMessage");
+  if (!datasetId || !asOf) { message.textContent = "가격 스냅샷과 관측 기준일을 선택하세요."; return; }
+  const button = $("#researchPaperObserveButton"); button.disabled = true;
+  try {
+    const result = await request(`${RESEARCH_API}/paper-observations`, {
+      method: "POST", body: JSON.stringify({
+        dataset_id: datasetId, as_of: asOf,
+        lookback: Number($("#researchPaperLookback").value),
+        top_k: Number($("#researchPaperTopK").value),
+      }),
+    });
+    $("#researchPaperObservationId").value = result.observation_id;
+    message.textContent = `격리 연구 관측을 저장했습니다 · 선택 ${result.observation.selected.length}개 · ${result.observation_id} · 주문 없음`;
+    await loadResearchDatasets();
+  } catch (error) { message.textContent = error.message; toast(error.message, true); }
+  finally { button.disabled = false; }
+});
+
+$("#researchPaperOutcomeButton").addEventListener("click", async () => {
+  const observationId = $("#researchPaperObservationId").value.trim();
+  const message = $("#researchBacktestMessage");
+  if (!observationId) { message.textContent = "먼저 기존 관측 기록을 선택하세요."; return; }
+  const button = $("#researchPaperOutcomeButton"); button.disabled = true;
+  try {
+    const result = await request(`${RESEARCH_API}/paper-observations/${encodeURIComponent(observationId)}/outcomes`, {
+      method: "POST", body: JSON.stringify({ horizon: Number($("#researchPaperOutcomeHorizon").value) }),
+    });
+    message.textContent = `성숙 전방 성과 저장 · ${result.outcome.outcomes.length}개 종목 · ${result.outcome.horizon}일`;
+    await loadResearchDatasets();
+  } catch (error) { message.textContent = error.message; toast(error.message, true); }
+  finally { button.disabled = false; }
+});
+
+$("#researchPaperObservations").addEventListener("click", event => {
+  const button = event.target.closest("button[data-select-paper-observation]");
+  if (!button) return;
+  $("#researchPaperObservationId").value = button.dataset.selectPaperObservation;
+  toast("후속 평가 대상으로 선택했습니다.");
+});
+
+$("#researchPaperObservations").addEventListener("toggle", async event => {
+  const details = event.target.closest("details[data-paper-observation]");
+  if (!details || !details.open || details.dataset.loaded === "true") return;
+  const resultBox = details.querySelector("pre");
+  try {
+    const result = await request(`${RESEARCH_API}/paper-observations/${encodeURIComponent(details.dataset.paperObservation)}`);
+    resultBox.textContent = JSON.stringify(result, null, 2);
+    details.dataset.loaded = "true";
+  } catch (error) { resultBox.textContent = error.message; }
+}, true);
+
+$("#researchAnalysisRuns").addEventListener("toggle", async event => {
+  const details = event.target.closest("details[data-analysis-run]");
+  if (!details || !details.open || details.dataset.loaded === "true") return;
+  const resultBox = details.querySelector("pre");
+  try {
+    const result = await request(`${RESEARCH_API}/analysis-runs/${encodeURIComponent(details.dataset.analysisRun)}`);
+    resultBox.textContent = JSON.stringify(result, null, 2);
+    details.dataset.loaded = "true";
+  } catch (error) { resultBox.textContent = error.message; }
+}, true);
+
+$("#researchDocumentsList").addEventListener("toggle", async (event) => {
+  const details = event.target.closest("details");
+  if (!details) return;
+  if (!details.open) {
+    if (details.hasAttribute("data-research-document-details")) await loadResearchDocuments();
+    return;
+  }
+  if (details.hasAttribute("data-document-metadata-history")) {
+    const history = details.querySelector("[data-document-metadata-history-list]");
+    if (!history || history.dataset.loaded === "true") return;
+    try {
+      const result = await request(`${RESEARCH_API}/documents/${encodeURIComponent(details.dataset.documentMetadataHistory)}/metadata/history`);
+      history.innerHTML = (result.items || []).map(item => `<li><strong>버전 ${Number(item.version)} · ${escapeHtml(item.publisher)}</strong><small>발행 ${escapeHtml(item.published_at)} · 이용 가능 ${escapeHtml(item.available_at)} · 저장 ${escapeHtml(item.created_at)}</small></li>`).join("") || "<li>저장된 수정 이력이 없습니다.</li>";
+      history.dataset.loaded = "true";
+    } catch (error) { history.textContent = error.message; }
+    return;
+  }
+  if (details.hasAttribute("data-research-history")) {
+    const historyBox = details.querySelector("[data-evidence-history-list]");
+    const historyId = details.dataset.researchHistory;
+    if (!historyBox || historyBox.dataset.loaded === "true") return;
+    try {
+      const result = await request(`${RESEARCH_API}/evidence/${encodeURIComponent(historyId)}/history`);
+      historyBox.innerHTML = (result.items || []).map(item => `
+        <li><strong>버전 ${Number(item.version)} · ${escapeHtml(item.validation_status)}</strong>
+          <small>${escapeHtml(item.created_at)}${item.note ? ` · ${escapeHtml(item.note)}` : ""}</small>
+          <pre>${escapeHtml(item.corrected_text || "")}</pre></li>`).join("") || "<li>검토 이력이 없습니다.</li>";
+      historyBox.dataset.loaded = "true";
+    } catch (error) {
+      historyBox.textContent = error.message;
+    }
+    return;
+  }
+  const evidenceBox = details.querySelector("[data-research-evidence]");
+  if (!evidenceBox || evidenceBox.dataset.loaded === "true") return;
+  try {
+    await loadResearchEvidence(evidenceBox);
+  } catch (error) {
+    evidenceBox.textContent = error.message;
+  }
+}, true);
+
+async function loadResearchEvidence(evidenceBox) {
+  const documentId = evidenceBox.dataset.researchEvidence;
+  const result = await request(`${RESEARCH_API}/documents/${encodeURIComponent(documentId)}/evidence`);
+  const reviewLabels = { pending: "검토 전", verified: "검토 완료", rejected: "제외", needs_review: "재검토 필요" };
+  evidenceBox.innerHTML = (result.items || []).map(item => {
+    const source = item.source_text || "텍스트가 추출되지 않음 · OCR 검토 필요";
+    const preview = source.length > 5000 ? `${source.slice(0, 5000)}\n… 원문 미리보기 제한` : source;
+    const reviewStatus = reviewLabels[item.review_status] || item.review_status;
+    const claimEditor = item.review_status === "verified" ? `
+      <details class="research-claim-editor"><summary>산업 점수 근거로 등록</summary>
+        ${item.published_at && item.available_at ? "" : '<p class="muted">먼저 문서의 발행·이용 가능 시각을 입력하고 저장하세요.</p>'}
+        <label>산업 식별자<input data-claim-industry maxlength="100" placeholder="예: semiconductors"></label>
+        <label>독립 원자료 그룹<input data-claim-source maxlength="200" value="${escapeHtml(item.publisher || "")}" placeholder="같은 원자료는 같은 그룹명"></label>
+        <label>평가 차원<select data-claim-dimension>
+          <option value="long_term_demand">장기 수요</option><option value="profit_conversion">이익 전환</option>
+          <option value="supply_competition_risk">공급·경쟁 위험</option><option value="entry_barriers">진입장벽</option>
+          <option value="policy_dependence">정책 의존도</option><option value="outlook_revision">전망 변경</option>
+        </select></label>
+        <label>점수<select data-claim-score><option value="-2">-2 · 매우 부정</option><option value="-1">-1 · 부정</option><option value="0" selected>0 · 중립</option><option value="1">1 · 긍정</option><option value="2">2 · 매우 긍정</option></select></label>
+        <button class="button" type="button" data-create-industry-claim="${Number(item.id)}" ${item.published_at && item.available_at ? "" : "disabled"}>근거 점수 저장</button>
+      </details>` : "";
+    return `
+      <article class="research-evidence-page" data-evidence-page="${Number(item.id)}">
+        <div class="research-evidence-heading"><strong>페이지 ${Number(item.page)}</strong>
+          <span>추출: ${escapeHtml(item.validation_status)} · ${escapeHtml(reviewStatus)} · 버전 ${Number(item.review_version)}</span></div>
+        <details class="research-evidence-source"><summary>추출 원문 보기</summary><pre>${escapeHtml(preview)}</pre></details>
+        <label>검토 텍스트<textarea data-evidence-text maxlength="200000" spellcheck="false">${escapeHtml(item.current_text ?? item.source_text ?? "")}</textarea></label>
+        <label>검토 메모<textarea data-evidence-note maxlength="2000" rows="2" placeholder="수치·단위·각주 대조 결과 또는 제외 사유">${escapeHtml(item.review_note || "")}</textarea></label>
+        <div class="research-evidence-actions">
+          <button class="button button-primary" type="button" data-evidence-review="verified">원문 확인 완료</button>
+          <button class="button" type="button" data-evidence-review="needs_review">재검토 필요</button>
+          <button class="button" type="button" data-evidence-review="rejected">근거에서 제외</button>
+          <details data-research-history="${Number(item.id)}"><summary>수정 이력</summary><ol data-evidence-history-list></ol></details>
+        </div>
+        ${claimEditor}
+      </article>`;
+  }).join("") || "<p class=\"empty\">추출된 페이지 근거가 없습니다.</p>";
+  evidenceBox.dataset.loaded = "true";
+}
+
+$("#researchDocumentsList").addEventListener("click", async event => {
+  const metadataButton = event.target.closest("button[data-save-document-meta]");
+  if (metadataButton) {
+    const editor = metadataButton.closest("[data-document-metadata]");
+    const published = editor.querySelector("[data-doc-published]").value;
+    const available = editor.querySelector("[data-doc-available]").value;
+    const publisher = editor.querySelector("[data-doc-publisher]").value.trim();
+    if (!publisher || !published || !available) { toast("발행기관과 두 시각을 모두 입력하세요.", true); return; }
+    metadataButton.disabled = true;
+    try {
+      await request(`${RESEARCH_API}/documents/${encodeURIComponent(metadataButton.dataset.saveDocumentMeta)}/metadata`, {
+        method: "PATCH", body: JSON.stringify({
+          publisher, published_at: new Date(published).toISOString(), available_at: new Date(available).toISOString(),
+        }),
+      });
+      toast("문서 발행 시점 정보를 저장했습니다.");
+      await loadResearchDocuments();
+    } catch (error) { toast(error.message, true); }
+    finally { metadataButton.disabled = false; }
+    return;
+  }
+  const claimButton = event.target.closest("button[data-create-industry-claim]");
+  if (claimButton) {
+    const editor = claimButton.closest(".research-claim-editor");
+    const industryId = editor.querySelector("[data-claim-industry]").value.trim();
+    const sourceGroup = editor.querySelector("[data-claim-source]").value.trim();
+    if (!industryId || !sourceGroup) { toast("산업 식별자와 원자료 그룹명을 입력하세요.", true); return; }
+    claimButton.disabled = true;
+    try {
+      await request(`${RESEARCH_API}/industry/claims`, {
+        method: "POST", body: JSON.stringify({
+          industry_id: industryId, evidence_id: Number(claimButton.dataset.createIndustryClaim),
+          source_group: sourceGroup, dimension: editor.querySelector("[data-claim-dimension]").value,
+          score: Number(editor.querySelector("[data-claim-score]").value),
+        }),
+      });
+      toast("검토된 페이지 근거를 산업 평가에 저장했습니다.");
+    } catch (error) { toast(error.message, true); }
+    finally { claimButton.disabled = false; }
+    return;
+  }
+  const button = event.target.closest("button[data-evidence-review]");
+  if (!button) return;
+  const page = button.closest("[data-evidence-page]");
+  const evidenceBox = button.closest("[data-research-evidence]");
+  const text = page.querySelector("[data-evidence-text]");
+  const note = page.querySelector("[data-evidence-note]").value.trim();
+  const status = button.dataset.evidenceReview;
+  if (status === "rejected" && !note) {
+    toast("근거 제외 사유를 검토 메모에 입력하세요.", true);
+    return;
+  }
+  const payload = { validation_status: status, note: note || null };
+  if (text.value !== text.defaultValue) payload.corrected_text = text.value;
+  page.querySelectorAll("button[data-evidence-review]").forEach(item => { item.disabled = true; });
+  try {
+    await request(`${RESEARCH_API}/evidence/${encodeURIComponent(page.dataset.evidencePage)}`, {
+      method: "PATCH", body: JSON.stringify(payload),
+    });
+    toast(status === "verified" ? "페이지 근거를 확인했습니다." : status === "rejected" ? "페이지 근거를 제외했습니다." : "재검토 상태를 저장했습니다.");
+    evidenceBox.dataset.loaded = "false";
+    await loadResearchEvidence(evidenceBox);
+  } catch (error) {
+    toast(error.message, true);
+    page.querySelectorAll("button[data-evidence-review]").forEach(item => { item.disabled = false; });
+  }
+});
+
+$("#researchIndustryAssessButton").addEventListener("click", async () => {
+  const industryId = $("#researchIndustryId").value.trim();
+  const asOf = $("#researchIndustryAsOf").value;
+  const message = $("#researchIndustryMessage");
+  if (!industryId || !asOf) { message.textContent = "산업 식별자와 평가 기준 시각을 입력하세요."; return; }
+  const button = $("#researchIndustryAssessButton"); button.disabled = true;
+  try {
+    const result = await request(`${RESEARCH_API}/industry/${encodeURIComponent(industryId)}/assessments`, {
+      method: "POST", body: JSON.stringify({ as_of: new Date(asOf).toISOString() }),
+    });
+    const assessment = result.assessment;
+    message.textContent = `평가 저장 완료 · 근거 ${assessment.evidence_ids.length}개 · 차원 충족 ${assessment.coverage}/6 · 독립 원자료 ${assessment.independent_source_count}개 · 신뢰도 ${assessment.confidence_level}`;
+    $("#researchIndustryResult").textContent = JSON.stringify(assessment, null, 2);
+  } catch (error) { message.textContent = error.message; toast(error.message, true); }
+  finally { button.disabled = false; }
+});
+
+$("#researchMappingCreateButton").addEventListener("click", async () => {
+  const message = $("#researchMappingMessage");
+  const symbol = $("#researchMappingSymbol").value.trim();
+  const industryId = $("#researchMappingIndustry").value.trim();
+  const evidenceIds = $("#researchMappingEvidence").value.split(",").map(value => Number(value.trim())).filter(Number.isInteger);
+  const asOf = $("#researchMappingAsOf").value;
+  if (!/^\d{6}$/.test(symbol) || !industryId || !asOf || !evidenceIds.length) {
+    message.textContent = "6자리 종목 코드, 산업, 근거 ID, 기준 시각을 입력하세요."; return;
+  }
+  const exposureText = $("#researchMappingExposure").value;
+  const exposureEvidenceText = $("#researchMappingExposureEvidence").value;
+  const button = $("#researchMappingCreateButton"); button.disabled = true;
+  try {
+    const result = await request(`${RESEARCH_API}/company-mappings`, {
+      method: "POST", body: JSON.stringify({
+        symbol, industry_id: industryId, reviewed_status: $("#researchMappingStatus").value,
+        evidence_ids: evidenceIds, as_of: new Date(asOf).toISOString(),
+        disclosed_exposure_ratio: exposureText === "" ? null : Number(exposureText),
+        exposure_evidence_id: exposureEvidenceText === "" ? null : Number(exposureEvidenceText),
+      }),
+    });
+    $("#researchUniverseMappingId").value = result.mapping_id;
+    $("#researchUniverseAsOf").value = asOf;
+    message.textContent = `${result.decision.eligible ? "연결 적격" : "연결 제외"} · ${result.decision.reason_codes.join(", ") || "시점 근거 확인"} · ${result.mapping_id}`;
+    $("#researchUniverseResult").textContent = JSON.stringify(result.decision, null, 2);
+  } catch (error) { message.textContent = error.message; toast(error.message, true); }
+  finally { button.disabled = false; }
+});
+
+$("#researchUniverseCreateButton").addEventListener("click", async () => {
+  const message = $("#researchUniverseMessage");
+  const mappingId = $("#researchUniverseMappingId").value.trim();
+  const asOf = $("#researchUniverseAsOf").value;
+  const dataAsOf = $("#researchUniverseDataAsOf").value;
+  if (!mappingId || !asOf) { message.textContent = "기업 연결 ID와 후보 기준 시각을 입력하세요."; return; }
+  const checks = Object.fromEntries([...document.querySelectorAll("[data-universe-check]")].map(select => [
+    select.dataset.universeCheck, select.value === "null" ? null : select.value === "true",
+  ]));
+  const button = $("#researchUniverseCreateButton"); button.disabled = true;
+  try {
+    const result = await request(`${RESEARCH_API}/universes/snapshots`, {
+      method: "POST", body: JSON.stringify({
+        as_of: new Date(asOf).toISOString(), candidates: [{
+          mapping_id: mappingId, ...checks,
+          data_available_at: dataAsOf ? new Date(dataAsOf).toISOString() : null,
+        }],
+      }),
+    });
+    const snapshot = result.snapshot;
+    message.textContent = `후보 스냅샷 저장 · 적격 ${snapshot.eligible_symbols.length}개 · 제외 ${Object.keys(snapshot.exclusions).length}개 · ${result.snapshot_id}`;
+    $("#researchUniverseResult").textContent = JSON.stringify(snapshot, null, 2);
+  } catch (error) { message.textContent = error.message; toast(error.message, true); }
+  finally { button.disabled = false; }
+});
+
 $(".weekly-report-grid").addEventListener("click", (event) => {
   const button = event.target.closest("[data-report-bookmark]");
   if (!button) return;
@@ -1187,6 +1841,10 @@ $("#tossRefreshButton").addEventListener("click", async () => {
 applyTheme(document.documentElement.dataset.theme);
 loadAll(true);
 loadWeeklyReport();
+loadResearchFoundation();
+loadResearchDocuments();
+loadResearchDatasets();
+setInterval(loadResearchDocuments, 5000);
 setInterval(loadWeeklyReport, 300000);
 checkTossConnection(false);
 setInterval(() => loadAll(true), 30000);

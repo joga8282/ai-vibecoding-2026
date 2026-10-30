@@ -9,7 +9,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.config import Settings
 from app.dashboard_auth import COOKIE_NAME, SESSION_SECONDS, LocalDashboardSessions
-from app.main import create_app
+from tests.research_isolation import create_app
 
 
 class DashboardAuthTest(IsolatedAsyncioTestCase):

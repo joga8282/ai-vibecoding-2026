@@ -38,6 +38,8 @@ class Settings:
     version: str = "0.2.0"
     mode: str = "paper"
     database_path: Path = Path("data/auto_trader.db")
+    research_database_path: Path = Path("data/research/research.db")
+    research_documents_path: Path = Path("data/research/documents")
     initial_cash_krw: Decimal = Decimal("10000000")
     initial_cash_usd: Decimal = Decimal("10000")
     fee_rate: Decimal = Decimal("0.00015")
@@ -74,6 +76,17 @@ class Settings:
     live_allowed_symbols: tuple[str, ...] = ()
     live_symbol_policy: str = 'allowlist'
     api_access_token: str | None = None
+
+    def __post_init__(self) -> None:
+        trading_path = Path(self.database_path).resolve()
+        research_path = Path(self.research_database_path).resolve()
+        if os.path.normcase(str(trading_path)) == os.path.normcase(str(research_path)):
+            raise RuntimeError("RESEARCH_DATABASE_PATH는 PAPER/LIVE 거래 DB와 달라야 합니다.")
+        documents_path = os.path.normcase(str(Path(self.research_documents_path).resolve()))
+        if documents_path in {
+            os.path.normcase(str(trading_path)), os.path.normcase(str(research_path))
+        }:
+            raise RuntimeError("RESEARCH_DOCUMENTS_PATH는 데이터베이스 파일 경로와 달라야 합니다.")
 
     @property
     def live_exposure_ratio_limit(self) -> Decimal:
@@ -149,6 +162,12 @@ class Settings:
             "LIVE_DATABASE_PATH" if mode == "live" else "DATABASE_PATH",
             "data/live_trader.db" if mode == "live" else "data/auto_trader.db",
         ))
+        research_database_path = Path(os.getenv(
+            "RESEARCH_DATABASE_PATH", "data/research/research.db"
+        ))
+        research_documents_path = Path(os.getenv(
+            "RESEARCH_DOCUMENTS_PATH", "data/research/documents"
+        ))
         account_seq = os.getenv("TOSS_ACCOUNT_SEQ") or None
         live_enabled = _as_bool(os.getenv("LIVE_TRADING_ENABLED"))
         api_access_token = os.getenv("API_ACCESS_TOKEN") or None
@@ -183,6 +202,8 @@ class Settings:
         return cls(
             mode=mode,
             database_path=database_path,
+            research_database_path=research_database_path,
+            research_documents_path=research_documents_path,
             initial_cash_krw=Decimal(os.getenv("INITIAL_CASH_KRW", "10000000")),
             initial_cash_usd=Decimal(os.getenv("INITIAL_CASH_USD", "10000")),
             fee_rate=Decimal(os.getenv("FEE_RATE", "0.00015")),

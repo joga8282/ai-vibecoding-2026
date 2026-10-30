@@ -15,7 +15,7 @@ from httpx import ASGITransport, AsyncClient
 from app.brokers.toss_real import TossRealBroker
 from app.config import Settings
 from app.engine import TradingEngine
-from app.main import create_app
+from tests.research_isolation import create_app
 from app.models import Currency, Order, OrderStatus, Position, Quote, Side
 from app.repository import SnapshotRepository
 from app.swing_trader import SwingTrader

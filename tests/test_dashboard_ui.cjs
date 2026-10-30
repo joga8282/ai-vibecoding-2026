@@ -1,4 +1,4 @@
-// Mock DOM, requests and timers: never contact an account or submit a real order.
+﻿// Mock DOM, requests and timers: never contact an account or submit a real order.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -21,12 +21,110 @@ const document = { querySelector: element, querySelectorAll: () => [],
                    documentElement: { dataset: { theme: 'dark' } } };
 const context = vm.createContext({ document, Intl, Date, Number, String, Boolean, Set, Map,
   console, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0,
+  crypto: { randomUUID: () => 'synthetic-recovery-id' },
   localStorage: { getItem: () => null, setItem() {} },
   sessionStorage: { getItem: () => null, setItem() {} }, confirm: () => true });
 const source = fs.readFileSync(path.join(__dirname, '../app/static/app.js'), 'utf8');
 vm.runInContext(source.slice(0, source.lastIndexOf('\napplyTheme(document.documentElement.dataset.theme);')), context);
 
 async function run() {
+  const goodCsv = [
+    'symbol,industry_id,day,close,available_at,delisted,volume,limit_up,limit_down,dividend_per_share,open,high,low',
+    '000001,sector,2024-01-01,50,2024-01-01,true,1000,false,false,0,49,51,48',
+    '000002,sector,2024-01-01,100,2024-01-01,false,1000,false,false,0,99,101,98',
+    '000003,sector,2024-01-01,100,2024-01-01,false,1000,false,false,0,99,101,98',
+  ].join(String.fromCharCode(10));
+  const delistedCsvBar = vm.runInContext(
+    `parseResearchPriceCsv(${JSON.stringify(goodCsv)})[0]`, context,
+  );
+  assert.equal(delistedCsvBar.delisted, true);
+  assert.equal(delistedCsvBar.volume, 1000);
+  assert.equal(delistedCsvBar.dividend_per_share, 0);
+  assert.equal(delistedCsvBar.low, 48);
+  assert.equal(delistedCsvBar.is_benchmark, false);
+  const invalidCsv = [
+    'symbol,industry_id,day,close,available_at,suspended,delisted',
+    '000001,sector,2024-01-01,50,2024-01-01,true,true',
+    '000002,sector,2024-01-01,100,2024-01-01,false,false',
+    '000003,sector,2024-01-01,100,2024-01-01,false,false',
+  ].join(String.fromCharCode(10));
+  assert.throws(() => vm.runInContext(
+    `parseResearchPriceCsv(${JSON.stringify(invalidCsv)})`, context,
+  ));
+  const goodFinancialCsv = [
+    'symbol,period_end,available_at,net_income,operating_cash_flow,debt_to_equity,price_to_earnings',
+    '000001,2023-12-31,2024-02-01,100,120,0.5,18',
+  ].join(String.fromCharCode(10));
+  const financialRow = vm.runInContext(
+    `parseResearchFinancialCsv(${JSON.stringify(goodFinancialCsv)})[0]`, context,
+  );
+  assert.equal(financialRow.operating_cash_flow, 120);
+  assert.throws(() => vm.runInContext(
+    `parseResearchFinancialCsv(${JSON.stringify(goodFinancialCsv.replace('0.5,18', '-0.5,18'))})`, context,
+  ));
+  element('#researchPriceCsv').files = [{name: 'prices.csv', size: 100, text: async () => goodCsv}];
+  element('#researchFinancialCsv').files = [{name: 'financials.csv', size: 100, text: async () => goodFinancialCsv}];
+  element('#researchDatasetSource').value = 'synthetic';
+  element('#researchDatasetRightsNote').value = 'Synthetic local UI test data rights.';
+  element('#researchRightsConfirmed').checked = true;
+  await vm.runInContext(`(async () => {
+    globalThis.uploadRequests = [];
+    request = async (url, opts) => {
+      uploadRequests.push({url, opts});
+      return {duplicate: false, dataset: {id: 'dataset-1', row_count: 3, sha256: '0123456789abcdef'}};
+    };
+    loadResearchDatasets = async () => {};
+    await $('#researchDatasetUploadButton').events.click();
+  })()`, context);
+  const uploadPayload = JSON.parse(context.uploadRequests[0].opts.body);
+  assert.equal(uploadPayload.financials.length, 1);
+  assert.equal(uploadPayload.financials[0].available_at, '2024-02-01');
+  element('#researchDatasetSelect').value = 'synthetic-dataset';
+  element('#researchRecoveryLookback').value = '20';
+  element('#researchRecoveryHorizon').value = '10';
+  element('#researchRecoveryLeaders').value = '2';
+  element('#researchCostRate').value = '0.002';
+  await vm.runInContext(`(async () => {
+    globalThis.recoveryRequests = [];
+    request = async (url, opts) => {
+      recoveryRequests.push({url, opts});
+      return {run_id: '12345678-run', items: [
+        {recovered: true, gap_narrowed: true},
+        {recovered: false, gap_narrowed: true},
+      ]};
+    };
+    loadResearchDatasets = async () => {};
+    await $('#researchRecoveryButton').events.click();
+  })()`, context);
+  assert.equal(context.recoveryRequests[0].url, '/api/research/recovery-labels/runs');
+  assert.equal(JSON.parse(context.recoveryRequests[0].opts.body).leaders_per_industry, 2);
+  assert.match(element('#researchRecoveryResult').textContent, /"recovered_count": 1/);
+  element('#researchBacktestStrategy').value = 'laggard_gap';
+  element('#researchInitialCash').value = '100000';
+  element('#researchLookback').value = '20';
+  element('#researchHoldDays').value = '5';
+  element('#researchFinancialMaxAge').value = '550';
+  element('#researchMaxDebtEquity').value = '2';
+  element('#researchMaxPe').value = '50';
+  element('#researchExecutionModel').value = 'volume_limited';
+  element('#researchVolumeParticipation').value = '1';
+  element('#researchSellTaxRate').value = '0.002';
+  element('#researchEntryDelay').value = '1';
+  await vm.runInContext(`(async () => {
+    globalThis.backtestRequests = [];
+    request = async (url, opts) => {
+      backtestRequests.push({url, opts});
+      return {run_id: 'backtest-run', result: {trades: [], total_return: 0, max_drawdown: 0}};
+    };
+    loadResearchDatasets = async () => {};
+    await $('#researchBacktestButton').events.click();
+  })()`, context);
+  assert.equal(context.backtestRequests[0].url, '/api/research/backtests');
+  assert.equal(JSON.parse(context.backtestRequests[0].opts.body).strategy, 'laggard_gap');
+  assert.equal(JSON.parse(context.backtestRequests[0].opts.body).max_debt_to_equity, 2);
+  assert.equal(JSON.parse(context.backtestRequests[0].opts.body).execution_model, 'volume_limited');
+  assert.equal(JSON.parse(context.backtestRequests[0].opts.body).max_volume_participation, 0.01);
+  assert.equal(JSON.parse(context.backtestRequests[0].opts.body).entry_delay_sessions, 1);
   await vm.runInContext(`(async () => {
     state.risk = {recommended_trade_ratio: '.15', max_order_amount: {KRW: '100000'},
       live_limits: {allowed_symbols: ['005930'], max_total_exposure_ratio: '.15', max_order_amount_krw: '100000'}};
@@ -52,6 +150,9 @@ async function run() {
   assert.equal(element('#strategyMarketCap').textContent, '국내 보통주 · 시가총액 5,000억 원 이상');
   const html = fs.readFileSync(path.join(__dirname, '../app/static/index.html'), 'utf8');
   assert.match(html, /id="strategyMarketCap">국내 보통주 · 시가총액 5,000억 원 이상/);
+  assert.match(html, /value="laggard_quality">후발주 격차 \+ 재무 품질/);
+  assert.match(html, /value="industry_equal">산업 동일가중/);
+  assert.match(html, /value="market_index">시장 지수/);
   assert.equal(element('#capitalRatioInput').max, '15');
   assert.match(element('#strategyExitValue').textContent, /예상 순수익 3% 이상 익절/);
   assert.match(element('#strategyExitHelp').textContent, /3% 미만에서도 가능/);
