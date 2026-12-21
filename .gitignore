@@ -5,9 +5,16 @@ __pycache__/
 
 # Paper trader local state and secrets
 .env
+백업/
 data/
+research_state/
+.ai-observer/
 .tools/
 /pdf/
+runtime/
+sessions/
+.vscode/
+artifacts/research-qa/
 tmp*/
 tests/.paper-trader-*.db
 tests/.*.db

@@ -1,0 +1,1134 @@
+"""Standalone Telegram Stock Trading Briefing Bot (PAPER ONLY · KR/US Split · 3x Daily).
+
+Reads ONLY `TELEGRAM_CMD_BOT_TOKEN` and `TELEGRAM_CMD_ALLOWED_CHAT_ID` from `.env` (never prints or logs them).
+Completely independent from any legacy report bot (`scripts/telegram_paper.py` & `.ai-observer/telegram/private.json`).
+
+Briefing Slots (KR / US strictly separated):
+  1) `us_morning` — 미국장 마감 후 아침 브리핑 (화~토 07:30 KST): 미국 장세·시황·매수종목/이유·관심종목·테마
+  2) `kr_close`   — 한국장 마감 브리핑 (월~금 16:00 KST): 한국 장세·시황·매수종목/이유·관심종목·테마
+  3) `us_evening` — 저녁 미국장 관심종목 브리핑 (월~금 21:30 KST): 미국 개장 전 시황·관심종목·채널 저점·테마
+
+Security & Safety Boundaries:
+  - Strictly private chat with `TELEGRAM_CMD_ALLOWED_CHAT_ID` ONLY; all other senders/groups are ignored.
+  - PAPER ONLY. Never triggers live orders, broker auth, shell execution, or `.env` / `data/` mutations.
+  - Never logs tokens, chat IDs, or Telegram URLs.
+
+Usage:
+  # 1) Verify bot token & send test message
+  .venv\\Scripts\\python.exe -B scripts\\jev_swing\\telegram_cmd_bot.py --test
+
+  # 2) Preview / send specific briefing slot (`us_morning`, `kr_close`, `us_evening`, `all3`)
+  .venv\\Scripts\\python.exe -B scripts\\jev_swing\\telegram_cmd_bot.py --preview-slot all3
+  .venv\\Scripts\\python.exe -B scripts\\jev_swing\\telegram_cmd_bot.py --send-slot all3
+
+  # 3) Run interactive command polling bot
+  .venv\\Scripts\\python.exe -B scripts\\jev_swing\\telegram_cmd_bot.py --run
+"""
+from __future__ import annotations
+
+import argparse
+import http.client
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
+
+THIS_DIR = Path(__file__).resolve().parent
+ROOT_DIR = THIS_DIR.parents[1]
+if str(THIS_DIR) not in sys.path:
+    sys.path.insert(0, str(THIS_DIR))
+
+KST = ZoneInfo("Asia/Seoul")
+TOKEN_RE = re.compile(r"^[0-9]{5,20}:[A-Za-z0-9_-]{25,128}$")
+STATE_DIR = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "telegram-cmd"
+OFFSET_FILE = STATE_DIR / "offset.json"
+TASKS_FILE = STATE_DIR / "tasks.jsonl"
+CHAMP_PAPER_STATE = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "champion-paper" / "state.json"
+PAPER_STATE = (
+    CHAMP_PAPER_STATE
+    if CHAMP_PAPER_STATE.exists()
+    else (ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "paper" / "state.json")
+)
+THEME_JSON = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "20261220-theme-v1" / "theme_study.json"
+MACRO_JSON = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "macro-v3" / "macro_daily.json"
+OIL_JSON = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "macro-v3" / "oil_wti_daily.json"
+OPS_STATE_JSON = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "ai-ops" / "ops_state.json"
+
+BRIEFING_SLOTS = ("us_morning", "kr_pre", "kr_closebet", "kr_close", "us_evening")
+SLOT_MARKET: Dict[str, str] = {
+    "us_morning": "US",
+    "kr_pre": "KR",
+    "kr_closebet": "KR",
+    "kr_close": "KR",
+    "us_evening": "US",
+}
+SLOT_LABELS: Dict[str, str] = {
+    "us_morning": "아침 미국장 마감 브리핑",
+    "kr_pre": "한국장 08:30 1차 리서치 보고",
+    "kr_closebet": "한국장 14:00 종가배팅 2차 체크",
+    "kr_close": "한국장 16:00 마감 분석",
+    "us_evening": "저녁 미국장 관심종목 브리핑",
+}
+
+COMMANDS_HELP = (
+    "📈 JEV 주식매매 브리핑 봇 (PAPER 전용 · 실주문 차단)\n"
+    "• /kr — 🇰🇷 한국장 16:00 마감 분석 (장세·거시0~100·매수·관심·테마)\n"
+    "• /kr_pre — ☀️ 한국장 08:30 개장 전 1차 리서치·매매의견\n"
+    "• /kr_cb — 🎯 한국장 14:00 종가배팅(14:30~15:00) 최종 체크\n"
+    "• /us — 🇺🇸 미국장 마감 아침 브리핑 (장세·거시0~100·매수·관심·테마)\n"
+    "• /us_watch — 🌙 저녁 미국장 관심종목 집중 브리핑\n"
+    "• /ops — 🧠 AI 오퍼레이션 (챔피언 vs 도전자 경쟁·복기·승격제안)\n"
+    "• /theme — 🔥 한·미 주도 테마 TOP 4 & 대장·후발주\n"
+    "• /status — 📊 현재 한·미 장세 및 60일 OOS PAPER 계좌 현황\n"
+    "• /plan — 🧭 다음 진입 예정 종목 & 손절가\n"
+    "• /help — 명령어 안내\n\n"
+    "⏰ 자동 브리핑 구성 (한국·미국 분리 · 최종 #1 모델 기준)\n"
+    "  1) 07:30 KST (화~토) — 🇺🇸 미국장 마감 브리핑 (미국 #1 M6/M2)\n"
+    "  2) 08:30 KST (월~금) — 🇰🇷 한국장 1차 리서치 보고 (아침 추격 금지)\n"
+    "  3) 14:00 KST (월~금) — 🇰🇷 한국장 2차 리서치 · 14:30~15:00 종가배팅 체크\n"
+    "  4) 16:00 KST (월~금) — 🇰🇷 한국장 마감 분석 (한국 #1 M1 흑자 종가배팅)\n"
+    "  5) 21:30 KST (월~금) — 🇺🇸 저녁 미국장 관심종목 브리핑"
+)
+
+
+def load_cmd_bot_config(env_path: Optional[Path] = None) -> Tuple[str, int]:
+    """Read ONLY TELEGRAM_CMD_BOT_TOKEN and TELEGRAM_CMD_ALLOWED_CHAT_ID from env / .env."""
+    ep = env_path if env_path is not None else (ROOT_DIR / ".env")
+    vals: Dict[str, str] = {}
+    if ep.exists():
+        for raw_line in ep.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            if k in ("TELEGRAM_CMD_BOT_TOKEN", "TELEGRAM_CMD_ALLOWED_CHAT_ID"):
+                v = v.strip().strip('"').strip("'")
+                vals[k] = v
+
+    token = (os.environ.get("TELEGRAM_CMD_BOT_TOKEN") or vals.get("TELEGRAM_CMD_BOT_TOKEN") or "").strip()
+    chat_raw = (os.environ.get("TELEGRAM_CMD_ALLOWED_CHAT_ID") or vals.get("TELEGRAM_CMD_ALLOWED_CHAT_ID") or "").strip()
+
+    if not token or not TOKEN_RE.fullmatch(token):
+        raise ValueError("TELEGRAM_CMD_BOT_TOKEN 형식이 비어있거나 올바르지 않습니다.")
+    if not chat_raw or not chat_raw.isdigit() or int(chat_raw) <= 0:
+        raise ValueError("TELEGRAM_CMD_ALLOWED_CHAT_ID 가 숫자 ID로 설정되어 있지 않습니다.")
+    return token, int(chat_raw)
+
+
+def telegram_api(token: str, method: str, payload: Optional[dict] = None, timeout: float = 15.0) -> Tuple[bool, dict, str]:
+    """Direct HTTPS call to api.telegram.org. Never includes token in returned error strings."""
+    conn = http.client.HTTPSConnection("api.telegram.org", timeout=timeout)
+    body = json.dumps(payload or {}).encode("utf-8")
+    try:
+        conn.request("POST", f"/bot{token}/{method}", body, {"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        raw = resp.read(2_000_000).decode("utf-8", errors="replace")
+        data = json.loads(raw)
+        if resp.status == 200 and data.get("ok") is True:
+            return True, data.get("result") or {}, ""
+        desc = str(data.get("description") or f"HTTP {resp.status}")
+        return False, {}, desc
+    except Exception as err:
+        return False, {}, type(err).__name__
+    finally:
+        conn.close()
+
+
+def split_telegram_chunks(text: str, max_len: int = 3850) -> List[str]:
+    """Split a long briefing cleanly on paragraph/line boundaries without truncating lines."""
+    clean = (text or "").strip()
+    if len(clean) <= max_len:
+        return [clean] if clean else []
+    chunks: List[str] = []
+    cur = ""
+    for block in clean.split("\n\n"):
+        cand = f"{cur}\n\n{block}" if cur else block
+        if len(cand) <= max_len:
+            cur = cand
+            continue
+        if cur:
+            chunks.append(cur)
+            cur = ""
+        if len(block) <= max_len:
+            cur = block
+            continue
+        # Fallback: split oversized single block by line
+        for line in block.splitlines():
+            cand_l = f"{cur}\n{line}" if cur else line
+            if len(cand_l) <= max_len:
+                cur = cand_l
+            else:
+                if cur:
+                    chunks.append(cur)
+                cur = line[:max_len]
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def send_telegram_text(token: str, chat_id: int, text: str) -> Tuple[bool, str]:
+    """Send text (auto-chunked if >3850 chars) to chat_id."""
+    chunks = split_telegram_chunks(text)
+    if not chunks:
+        return False, "빈 메시지"
+    for idx, ch in enumerate(chunks):
+        ok, _, err = telegram_api(token, "sendMessage", {"chat_id": chat_id, "text": ch})
+        if not ok:
+            return False, f"chunk {idx + 1}/{len(chunks)} 실패 ({err})"
+    return True, "OK"
+
+
+def load_macro_summary_line(
+    macro_path: Optional[Path] = MACRO_JSON,
+    as_of_date: Optional[str] = None,
+    oil_path: Optional[Path] = OIL_JSON,
+) -> Optional[str]:
+    """Build a compact causal macro summary line (VIX, US10Y, USD/KRW, WTI Oil, SOXX) + 0~100 Risk Score."""
+    if macro_path is None or not macro_path.exists():
+        return None
+    try:
+        data = json.loads(macro_path.read_text(encoding="utf-8"))
+        if oil_path is not None and oil_path.exists():
+            oil_d = json.loads(oil_path.read_text(encoding="utf-8"))
+            if isinstance(oil_d, dict) and "WTI" in oil_d:
+                data["WTI"] = oil_d["WTI"]
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+
+    def _latest_pair(key: str) -> Optional[Tuple[str, float, Optional[float], List[float]]]:
+        series = data.get(key)
+        if not isinstance(series, dict) or not series:
+            return None
+        dates = sorted(d for d in series.keys() if (as_of_date is None or d <= as_of_date))
+        if not dates:
+            dates = sorted(series.keys())
+        if not dates:
+            return None
+        d_cur = dates[-1]
+        v_cur = float(series[d_cur])
+        v_prev = float(series[dates[-2]]) if len(dates) >= 2 else None
+        win = [float(series[d]) for d in dates[-252:]]
+        return d_cur, v_cur, v_prev, win
+
+    def _pct_rank(win: List[float], cur: float) -> float:
+        if len(win) < 10:
+            return 50.0
+        return sum(1 for x in win if x <= cur) / len(win) * 100.0
+
+    def _ret20(win: List[float]) -> float:
+        if len(win) < 21 or win[-21] <= 0:
+            return 0.0
+        return win[-1] / win[-21] - 1.0
+
+    bits: List[str] = []
+    sub: Dict[str, float] = {}
+    vix = _latest_pair("VIX")
+    if vix is not None:
+        _, cur, prev, win = vix
+        diff = f"({cur - prev:+.2f})" if prev is not None else ""
+        bits.append(f"VIX {cur:.2f}{diff}")
+        ma20 = sum(win[-20:]) / max(len(win[-20:]), 1)
+        lvl = max(0.0, min(1.0, (cur - 12.0) / 20.0)) * 100.0
+        spk = max(0.0, min(1.0, (cur / max(ma20, 1e-6) - 1.0) / 0.35)) * 100.0
+        sub["vix"] = 0.65 * lvl + 0.35 * spk
+    tnx = _latest_pair("TNX")
+    if tnx is not None:
+        _, cur, prev, win = tnx
+        diff = f"({cur - prev:+.2f}%p)" if prev is not None else ""
+        bits.append(f"금리 {cur:.2f}%{diff}")
+        sub["rate"] = 0.55 * _pct_rank(win, cur) + 0.45 * max(0.0, min(1.0, _ret20(win) / 0.15)) * 100.0
+    fx = _latest_pair("USDKRW")
+    if fx is not None:
+        _, cur, prev, win = fx
+        diff = f"({cur - prev:+.1f})" if prev is not None else ""
+        bits.append(f"환율 {cur:,.1f}원{diff}")
+        sub["fx"] = 0.50 * _pct_rank(win, cur) + 0.50 * max(0.0, min(1.0, _ret20(win) / 0.04)) * 100.0
+    wti = _latest_pair("WTI")
+    if wti is not None:
+        _, cur, prev, win = wti
+        diff = f"({cur - prev:+.2f})" if prev is not None else ""
+        bits.append(f"유가WTI ${cur:.2f}{diff}")
+        r20 = _ret20(win)
+        shk = 0.75 * max(0.0, min(1.0, r20 / 0.15)) * 100.0 + 0.25 * max(0.0, min(1.0, (-r20 - 0.10) / 0.15)) * 100.0
+        sub["oil"] = 0.45 * _pct_rank(win, cur) + 0.55 * min(100.0, shk)
+    soxx = _latest_pair("SOXX")
+    if soxx is not None:
+        _, cur, prev, win = soxx
+        if prev is not None and prev > 0:
+            pct = (cur / prev - 1.0) * 100.0
+            pct = 0.0 if abs(pct) < 0.05 else pct
+            diff = f"({pct:+.1f}%)"
+        else:
+            diff = ""
+        bits.append(f"SOXX ${cur:,.2f}{diff}")
+        r5 = (win[-1] / win[-6] - 1.0) if (len(win) >= 6 and win[-6] > 0) else 0.0
+        sub["semi"] = 0.60 * max(0.0, min(1.0, -_ret20(win) / 0.12)) * 100.0 + 0.40 * max(0.0, min(1.0, -r5 / 0.08)) * 100.0
+    hyg = _latest_pair("HYG")
+    ief = _latest_pair("IEF")
+    if hyg is not None and ief is not None and len(hyg[3]) >= 21 and len(ief[3]) >= 21:
+        k_len = min(len(hyg[3]), len(ief[3]))
+        cr_win = [hyg[3][-k_len + i] / max(ief[3][-k_len + i], 1e-6) for i in range(k_len)]
+        sub["credit"] = 0.50 * (100.0 - _pct_rank(cr_win, cr_win[-1])) + 0.50 * max(0.0, min(1.0, -_ret20(cr_win) / 0.035)) * 100.0
+
+    if not bits:
+        return None
+    weights = {"rate": 0.20, "fx": 0.20, "oil": 0.15, "vix": 0.20, "credit": 0.15, "semi": 0.10}
+    w_sum = sum(weights[k] for k in sub)
+    risk_prefix = ""
+    if w_sum > 0:
+        risk_sc = sum(weights[k] * sub[k] for k in sub) / w_sum
+        if risk_sc < 40.0:
+            z_lbl = "🟢매매 안정권"
+        elif risk_sc < 65.0:
+            z_lbl = "🟡주의·분할권"
+        elif risk_sc < 80.0:
+            z_lbl = "🟠과열·위험권(관망)"
+        else:
+            z_lbl = "🔴고위험·차단권"
+        risk_prefix = f"위험강도 {risk_sc:.1f}/100점 [{z_lbl}] | "
+    return risk_prefix + " · ".join(bits)
+
+
+def load_market_theme_lines(
+    market: str,
+    theme_json_path: Optional[Path] = THEME_JSON,
+    top_n: int = 4,
+) -> Tuple[Optional[str], List[str]]:
+    """Load top N themes for a single market ('KR' or 'US') with leader and laggards."""
+    if theme_json_path is None or not theme_json_path.exists():
+        return None, []
+    try:
+        d = json.loads(theme_json_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None, []
+    snap = (d.get("latest_themes") or {}).get(market)
+    if not isinstance(snap, dict):
+        return None, []
+    as_of = str(snap.get("as_of_date") or "")
+    out: List[str] = []
+    for idx, t in enumerate((snap.get("themes") or [])[:top_n], start=1):
+        ld = t.get("leader") or {}
+        lgs = ", ".join(x.get("name", "") for x in (t.get("laggards") or [])[:2] if x.get("name")) or "—"
+        ret20 = t.get("ret20_pct")
+        ret_s = f" · 20일 {ret20:+.1f}%" if isinstance(ret20, (int, float)) else ""
+        ld_name = ld.get("name", "—")
+        ld_ret = ld.get("ret20_pct")
+        ld_s = f"{ld_name}({ld_ret:+.0f}%)" if isinstance(ld_ret, (int, float)) else ld_name
+        out.append(f"{idx}. {t.get('theme', '—')} (열기 {float(t.get('heat_score', 0.0)):.0f}{ret_s}) · 대장 {ld_s} / 후발 {lgs}")
+    return as_of or None, out
+
+
+def format_status_reply(paper_state_path: Path = PAPER_STATE) -> str:
+    if not paper_state_path.exists():
+        return "PAPER 스윙 원장이 아직 초기화되지 않았습니다."
+    st = json.loads(paper_state_path.read_text(encoding="utf-8"))
+    lines = ["📊 JEV 스윙 PAPER 현황 (실주문 잠금)"]
+    for m in ("KR", "US"):
+        ms = st["market_status"][m]
+        v2_s = f" / v2:{ms['regime_v2_label']}" if ms.get("regime_v2_label") else ""
+        lines.append(f"[{m}] {ms['as_of_date']} · {ms['regime_label']}{v2_s} (비중 {ms['size_pct']}%) · 지수 {ms['bench_close']:,.2f}")
+    lines.append("")
+    for bname, b in st["books"].items():
+        ret = (b["equity"] / b["initial_cash"] - 1.0) * 100.0
+        n_pos = len(b.get("positions") or {})
+        lines.append(f"• {bname}: {b['equity']:,.0f} ({ret:+.2f}%, 보유 {n_pos}종목)")
+    return "\n".join(lines)
+
+
+def format_plan_reply(paper_state_path: Path = PAPER_STATE) -> str:
+    if not paper_state_path.exists():
+        return "PAPER 스윙 계획표가 없습니다."
+    st = json.loads(paper_state_path.read_text(encoding="utf-8"))
+    lines = ["🧭 다음 개장 시가 예정 종목 (PAPER)"]
+    for bname, b in st["books"].items():
+        if b.get("kind") == "blend":
+            continue
+        max_p = int(b["policy"]["max_positions"])
+        cands = b.get("pending_buys") or []
+        if not cands:
+            extra = " (SPY 50% 코어 대기)" if b.get("kind") == "core_satellite" and b.get("core_pending_init") else ""
+            lines.append(f"• {bname}: 현금 대기{extra}")
+        else:
+            picked = ", ".join(
+                f"{c['name']}({c['symbol']}, 테마:{c.get('theme', '—')}, 비중{c['slot_weight_pct']}%, 손절{c['stop_price']:,.0f})"
+                for c in cands[:max_p]
+            )
+            lines.append(f"• {bname}: {picked}")
+    return "\n".join(lines)
+
+
+def format_theme_reply(theme_json_path: Path = THEME_JSON) -> str:
+    if not theme_json_path.exists():
+        return "테마 분석 파일이 아직 생성되지 않았습니다."
+    d = json.loads(theme_json_path.read_text(encoding="utf-8"))
+    lines = ["🔥 최신 한·미 주도 테마 TOP 4"]
+    for m, flag in (("KR", "🇰🇷 한국"), ("US", "🇺🇸 미국")):
+        snap = d["latest_themes"][m]
+        reg = d["current_regimes"][m]
+        lines.append(f"\n[{flag} · {snap['as_of_date']} · {reg['regime_label']}]")
+        _, t_lines = load_market_theme_lines(m, theme_json_path=theme_json_path, top_n=4)
+        lines.extend(t_lines)
+    return "\n".join(lines)
+
+
+def _fmt_price(val: float, market: str) -> str:
+    return f"{val:,.0f}원" if market == "KR" else f"${val:,.2f}"
+
+
+def _fmt_stock_label(name: str, symbol: str) -> str:
+    return symbol if (not name or name == symbol) else f"{name} ({symbol})"
+
+
+def _fmt_meta_line(item: dict) -> str:
+    parts = []
+    if item.get("theme"):
+        parts.append(f"테마:{item['theme']}")
+    f_bits = []
+    if item.get("pbr") is not None:
+        f_bits.append(f"PBR {item['pbr']}x")
+    if item.get("per") is not None:
+        f_bits.append(f"PER {item['per']}x")
+    if item.get("roe_pct") is not None:
+        f_bits.append(f"ROE {item['roe_pct']}%")
+    if f_bits:
+        verdict = f"({item['fund_verdict']})" if item.get("fund_verdict") else ""
+        parts.append("·".join(f_bits) + verdict)
+    elif item.get("fund_verdict"):
+        parts.append(f"재무:{item['fund_verdict']}")
+    if item.get("ma240_vs_pct") is not None:
+        ord_s = item.get("ma240_order") or ""
+        parts.append(f"240선 {item['ma240_vs_pct']:+.1f}%{ord_s}")
+    if item.get("overheat_score") is not None:
+        ohv = float(item["overheat_score"])
+        oh_tag = "🚨과열관망" if ohv >= 70.0 else ("주의" if ohv >= 50.0 else "안정")
+        parts.append(f"과열 {ohv:.0f}/100({oh_tag})")
+    return " | ".join(parts)
+
+
+def _select_lead_book(state: dict, market: str) -> dict:
+    lead_book = "KR_M2_챔피언_바닥V2_집중3슬롯" if market == "KR" else "US_M2_챔피언_RS돌파_집중3슬롯"
+    books = state.get("books") or {}
+    b = books.get(lead_book)
+    if b is None:
+        b = next(v for v in books.values() if v.get("market") == market)
+    return b
+
+
+def _format_positions_section(state: dict, market: str) -> List[str]:
+    """Summarize open PAPER positions and pending sells for the given market (if any exist)."""
+    lines: List[str] = []
+    for bname, b in (state.get("books") or {}).items():
+        if b.get("market") != market:
+            continue
+        pos = b.get("positions") or {}
+        psells = b.get("pending_sells") or {}
+        if not pos and not psells:
+            continue
+        short_b = bname.split("_")[0] + "_" + bname.split("_")[1] if "_" in bname else bname
+        for sym, p in list(pos.items())[:5]:
+            nm = p.get("name", sym)
+            ep = float(p.get("entry_price") or 0.0)
+            cp = float(p.get("last_close") or ep)
+            ret = ((cp / ep - 1.0) * 100.0) if ep > 0 else 0.0
+            sl = float(p.get("stop_price") or 0.0)
+            sl_s = f" · 손절 {_fmt_price(sl, market)}" if sl > 0 else ""
+            tag = " [매도예정]" if sym in psells else ""
+            lines.append(f"• [{short_b}] {nm}({sym}) {_fmt_price(cp, market)} ({ret:+.1f}%){sl_s}{tag}")
+    return lines
+
+
+def _load_ops_market_snapshot(
+    market: str,
+    ops_state_path: Optional[Path] = OPS_STATE_JSON,
+) -> Tuple[List[dict], Optional[dict]]:
+    """Load precomputed Top Picks (1~5) and conservative sizing guide from isolated AI Ops state."""
+    if ops_state_path is None or not ops_state_path.exists():
+        return [], None
+    try:
+        ops = json.loads(ops_state_path.read_text(encoding="utf-8"))
+        ms = (ops.get("market_status") or {}).get(market) or {}
+        picks = ms.get("top_picks") or []
+        guide = ms.get("sizing_guide")
+        return list(picks), (dict(guide) if isinstance(guide, dict) else None)
+    except Exception:
+        return [], None
+
+
+def _build_fallback_top_picks(
+    market: str,
+    cands: List[dict],
+    watch: List[dict],
+    ch_watch: List[dict],
+) -> List[dict]:
+    """Build ranked Top 1~5 fallback from Champion state when AI Ops top_picks is unavailable."""
+    seen = set()
+    picks: List[dict] = []
+
+    def _add(item: dict, status: str, is_buy: bool, default_reasons: List[str]) -> None:
+        sym = str(item.get("symbol") or "")
+        if not sym or sym in seen or len(picks) >= 5:
+            return
+        seen.add(sym)
+        lc = float(item.get("last_close") or 0.0)
+        ohv = item.get("overheat_score")
+        oh_f = float(ohv) if ohv is not None else None
+        oh_z = "안정권" if (oh_f is not None and oh_f < 50.0) else ("주의권" if (oh_f is not None and oh_f < 70.0) else ("과열관망" if oh_f is not None else "—"))
+        picks.append({
+            "rank": len(picks) + 1,
+            "symbol": sym,
+            "name": item.get("name", sym),
+            "theme": item.get("theme", "기타·업종일반"),
+            "status": status,
+            "is_buy_ready": is_buy,
+            "last_close": lc,
+            "ai_pred_pct": item.get("ai_pred_pct"),
+            "rs60_rank_pct": item.get("rs60_rank"),
+            "overheat_score": oh_f,
+            "overheat_zone": oh_z,
+            "stop_price": item.get("stop_price") or (round(lc * 0.93, 2) if lc > 0 else 0.0),
+            "trail_activate_price": item.get("trail_activate_price") or (round(lc * 1.06, 2) if lc > 0 else 0.0),
+            "reasons": list(item.get("rationale") or default_reasons)[:3],
+        })
+
+    for c in cands:
+        _add(c, "매수권 통과", True, ["챔피언/도전자 매수 조건 동시 통과"])
+    for cw in ch_watch:
+        _add(
+            cw,
+            "조건부 최우선 관찰",
+            False,
+            [
+                f"상승채널 {cw.get('zone', '저점권')} · 과열 {cw.get('overheat_score', '—')}/100 · {cw.get('fund_verdict', '흑자')}",
+                f"채널 하단 {_fmt_price(float(cw.get('lower', 0.0)), market)} ↔ 상단 {_fmt_price(float(cw.get('upper', 0.0)), market)}",
+            ],
+        )
+    for w in watch:
+        ohv = w.get("overheat_score")
+        st_lbl = "과열 관망" if (ohv is not None and float(ohv) >= 70.0) else "조건부 관찰"
+        _add(w, st_lbl, False, [str(w.get("note") or "차트 근접 관측")])
+    return picks
+
+
+def _format_top_picks_and_conservative_section(
+    market: str,
+    ms: dict,
+    cands: List[dict],
+    watch: List[dict],
+    ch_watch: List[dict],
+    ops_state_path: Optional[Path] = OPS_STATE_JSON,
+) -> List[str]:
+    """Render Top Pick (#1 + explicit reasons), Runner-ups (#2~#5), and validated conservative sizing guide."""
+    picks, guide = _load_ops_market_snapshot(market, ops_state_path=ops_state_path)
+    if not picks:
+        picks = _build_fallback_top_picks(market, cands, watch, ch_watch)
+    if not picks:
+        return []
+
+    mkt_lbl = "한국" if market == "KR" else "미국"
+    top1 = picks[0]
+    has_buy = any(p.get("is_buy_ready") for p in picks)
+    lines: List[str] = [""]
+    lines.append(
+        f"🏆 [{mkt_lbl} 최선호주 (1순위) & 차순위 (2~{len(picks)}위)]"
+        if len(picks) >= 2
+        else f"🏆 [{mkt_lbl} 최선호주 (1순위)]"
+    )
+    if not has_buy:
+        lines.append("• ※ 금일 즉시 매수권 0건 → 조건 충족 시 최우선 관찰·대기 순위입니다.")
+
+    px1 = _fmt_price(float(top1.get("last_close") or 0.0), market)
+    oh1 = top1.get("overheat_score")
+    oh1_s = f"{float(oh1):.1f}/100({top1.get('overheat_zone', '')})" if oh1 is not None else "—"
+    lines.append(
+        f"★ 최선호주 1위: {_fmt_stock_label(top1.get('name', ''), top1.get('symbol', ''))} "
+        f"[{top1.get('status', '관찰')}] · {px1} · 테마:{top1.get('theme', '기타')}"
+    )
+    for r_i, reason in enumerate((top1.get("reasons") or [])[:3], start=1):
+        lines.append(f"  - 최선호 이유 {r_i}: {reason}")
+    sl1 = float(top1.get("stop_price") or 0.0)
+    tr1 = float(top1.get("trail_activate_price") or 0.0)
+    if sl1 > 0.0:
+        lines.append(
+            f"  - 방어선/과열: 과열 {oh1_s} · 손절 {_fmt_price(sl1, market)} / 트레일링 활성 {_fmt_price(tr1, market)}"
+        )
+
+    if len(picks) >= 2:
+        lines.append("📋 [차순위 (2~5위)]")
+        for p in picks[1:5]:
+            r_num = int(p.get("rank") or 0)
+            px_s = _fmt_price(float(p.get("last_close") or 0.0), market)
+            oh_v = p.get("overheat_score")
+            oh_tag = f"과열 {float(oh_v):.0f}점" if oh_v is not None else "과열 —"
+            ai_v = p.get("ai_pred_pct")
+            ai_tag = f" · AI {float(ai_v):+.2f}%" if ai_v is not None else ""
+            rs_v = p.get("rs60_rank_pct")
+            rs_tag = f" · RS상위 {max(1.0, 100.0 - float(rs_v)):.0f}%" if rs_v is not None else ""
+            short_reason = (p.get("fund_summary") or ((p.get("reasons") or [""])[0]))
+            lines.append(
+                f"  {r_num}위) {_fmt_stock_label(p.get('name', ''), p.get('symbol', ''))} "
+                f"[{p.get('status', '관찰')}] {px_s} · {oh_tag}{ai_tag}{rs_tag} · 테마:{p.get('theme', '기타')}"
+            )
+            if short_reason:
+                lines.append(f"      ↳ {short_reason}")
+
+    # Validated conservative entry sizing guide (C1 M2 / C4 50% Cash Buffer / C5 Defensive Core)
+    if guide is None:
+        base_mult = float(ms.get("size_pct", 0)) / 100.0
+        guide = {
+            "m1_slot_pct": round((100.0 / 3.0) * base_mult, 1),
+            "m2_slot_pct": round((100.0 / 3.0) * base_mult, 1),
+            "c4_half_cash_slot_pct": round((100.0 / 3.0) * base_mult * 0.50, 1),
+            "c5_defensive_slot_pct": round((100.0 / 3.0) * base_mult * (0.40 if market == "KR" else 0.35), 1),
+        }
+    c5_desc = "M2 40%+채널30%+현금30%" if market == "KR" else "SPY 35%+M2 35%+현금30%"
+    lines.append("🛡️ [보수적 진입 비중 가이드 (4.5년 검증 반영)]")
+    lines.append(
+        f"• 표준 M1(과열<75): 슬롯당 {guide['m1_slot_pct']}% | 보수 M2(과열<70·거시4단계): {guide['m2_slot_pct']}%"
+    )
+    lines.append(
+        f"• 안전현금 50% C4(MDD -7%대): 슬롯당 {guide['c4_half_cash_slot_pct']}% | 방어분산 C5({c5_desc}): {guide['c5_defensive_slot_pct']}%"
+    )
+    return lines
+
+
+def _format_intraday_closebet_section(
+    market: str,
+    cands: List[dict],
+    watch: List[dict],
+    ops_picks: List[dict],
+    intraday_checker=None,
+) -> List[str]:
+    """Render live 14:00 intraday gap & surge verdict for close-betting candidates."""
+    pool: List[dict] = []
+    seen = set()
+    for src in (cands, ops_picks, watch):
+        for item in src:
+            sym = str(item.get("symbol") or "")
+            if sym and sym not in seen:
+                seen.add(sym)
+                pool.append(item)
+    if not pool:
+        return []
+    try:
+        if intraday_checker is None:
+            from refresh_daily_context import fetch_intraday_closebet_check
+
+            checked = fetch_intraday_closebet_check(pool, market=market, max_items=6)
+        else:
+            checked = intraday_checker(pool, market=market)
+    except Exception:
+        checked = []
+
+    if not checked:
+        return [
+            "",
+            "⏱️ [14:00 장중 실시간 갭·급등 판정]",
+            "• 실시간 시세 미수신(오프라인/장외) — 14:30~15:00 진입 전 당일 시가갭(<=3~4%)·등락률(<=4~5%) 직접 확인 필요",
+        ]
+
+    lines = ["", "⏱️ [14:00 장중 실시간 시가갭·급등 자동 판정 (종가배팅 필터)]"]
+    for row in checked:
+        px_s = _fmt_price(float(row["live_price"]), market)
+        lines.append(
+            f"• {_fmt_stock_label(row.get('name', ''), row['symbol'])} {px_s} "
+            f"(시가갭 {row['gap_pct']:+.1f}% / 당일 {row['day_ret_pct']:+.1f}%) → {row['verdict']}"
+        )
+    return lines
+
+
+def format_market_brief(
+    state: dict,
+    market: str,
+    slot: str = "kr_close",
+    macro_path: Optional[Path] = MACRO_JSON,
+    theme_json_path: Optional[Path] = THEME_JSON,
+    ops_state_path: Optional[Path] = OPS_STATE_JSON,
+    include_intraday_live: Optional[bool] = None,
+    intraday_checker=None,
+) -> str:
+    """Build a single-market stock trading briefing for `kr_close`, `us_morning`, or `us_evening`."""
+    ms = state["market_status"][market]
+    b = _select_lead_book(state, market)
+    oos_day = max(0, len(b.get("equity_history") or []) - 1)
+    max_p = int(b["policy"]["max_positions"])
+    cands = b.get("pending_buys") or []
+    watch = ms.get("watch_near") or []
+    ch_watch = ms.get("channel_watch") or []
+    v2_txt = f" / 안정화v2: {ms['regime_v2_label']}" if ms.get("regime_v2_label") else ""
+    as_of = str(ms.get("as_of_date") or "")
+
+    is_us_evening = (slot == "us_evening")
+    if slot == "kr_close":
+        header = f"🇰🇷 [한국장 마감 브리핑] ({as_of} · 60일 OOS {oos_day}/60일 · #1 M1 흑자 종가배팅)"
+        index_name = "KOSPI"
+    elif slot == "kr_pre":
+        header = f"☀️ 🇰🇷 [한국장 08:30 1차 리서치 보고] (직전 종가 {as_of} · 아침 추격 금지)"
+        index_name = "KOSPI"
+    elif slot == "kr_closebet":
+        header = f"🎯 🇰🇷 [한국장 14:00 종가배팅 2차 체크] (14:30~15:00 진입 판단 · 기준 {as_of})"
+        index_name = "KOSPI"
+    elif slot == "us_evening":
+        header = f"🌙 🇺🇸 [저녁 미국장 관심종목 브리핑] (개장 전 체크 · 직전 종가 {as_of})"
+        index_name = "SPY"
+    else:
+        header = f"🌅 🇺🇸 [아침 미국장 마감 브리핑] ({as_of} · 60일 OOS {oos_day}/60일 · #1 M6/M2)"
+        index_name = "SPY"
+
+    lines: List[str] = [header, ""]
+
+    # 1. 장세 & 시황
+    lines.append("🧭 [장세 & 시황]" if not is_us_evening else "🧭 [미국장 개장 전 장세 & 시황 체크]")
+    lines.append(f"• 장세/비중: {ms['regime_label']}{v2_txt} → 투입 비중 {ms['size_pct']}%")
+    lines.append(
+        f"• {index_name} 지수: {ms['bench_close']:,.2f} "
+        f"(20일선 {ms['bench_vs_ma20_pct']:+.2f}% / 60일선 {ms.get('bench_vs_ma60_pct', 0.0):+.2f}%)"
+    )
+    lines.append(
+        f"• 시장 확산도: 20일선 상회 {ms['breadth_ma20_pct']:.1f}% / 60일선 상회 {ms.get('breadth_ma60_pct', 0.0):.1f}%"
+    )
+    if ms.get("regime_reason"):
+        lines.append(f"• 판단 요약: {ms['regime_reason']}")
+    if slot == "kr_pre":
+        lines.append("• 📌 08:30 행동 원칙: 아침 시가 급등 갭(+4%↑) 추격 금지 → 14:00 2차 리서치 후 14:30~15:00 종가배팅 대기")
+    elif slot == "kr_closebet":
+        lines.append("• 📌 14:00 종가배팅 체크: 과열점수 70~75점↑ 종목 및 당일 +5%↑ 급등 종목은 관망 신호로 제외")
+    if is_us_evening and str(ms.get("regime_v2") or "").upper() == "BEAR":
+        lines.append("• ⚠️ 주의: 안정화 v2 하락장(BEAR) 구간 — 추격 매수 자제, 우량 저점·회복 신호 중심 관찰")
+    macro_line = load_macro_summary_line(macro_path=macro_path, as_of_date=as_of or None)
+    if macro_line:
+        lines.append(f"• 거시 위험지수(0~100): {macro_line}")
+
+    # 1-b. 최선호주 (1순위 + 이유) · 차순위 (2~5위) · 보수적 진입 비중 가이드
+    ops_picks_loaded, _ = _load_ops_market_snapshot(market, ops_state_path=ops_state_path)
+    lines.extend(
+        _format_top_picks_and_conservative_section(
+            market=market,
+            ms=ms,
+            cands=cands,
+            watch=watch,
+            ch_watch=ch_watch,
+            ops_state_path=ops_state_path,
+        )
+    )
+
+    # 1-c. 14:00 종가배팅 슬롯 전용 장중 실시간 갭·급등 자동 판정
+    do_live = (
+        include_intraday_live
+        if include_intraday_live is not None
+        else (slot == "kr_closebet" and (intraday_checker is not None or ops_state_path == OPS_STATE_JSON))
+    )
+    if do_live:
+        lines.extend(
+            _format_intraday_closebet_section(
+                market=market,
+                cands=cands,
+                watch=watch,
+                ops_picks=ops_picks_loaded,
+                intraday_checker=intraday_checker,
+            )
+        )
+
+    # 2. 매수권 진입 종목 & 매수 이유
+    lines.append("")
+    if cands:
+        sec_title = (
+            f"🎯 [오늘 밤 시가 진입 예정 종목 — 상위 {min(len(cands), max_p)}종목]"
+            if is_us_evening
+            else f"🎯 [매수권 진입 종목 & 매수 이유 — 상위 {min(len(cands), max_p)}종목]"
+        )
+        lines.append(sec_title)
+        for idx, c in enumerate(cands[:max_p], start=1):
+            px_s = _fmt_price(float(c["last_close"]), market)
+            sl_s = _fmt_price(float(c["stop_price"]), market)
+            tr_s = _fmt_price(float(c["trail_activate_price"]), market)
+            theme_tag = f" · 테마:{c['theme']}" if c.get("theme") else ""
+            lines.append(f"{idx}) {_fmt_stock_label(c['name'], c['symbol'])}{theme_tag} · 비중 {c['slot_weight_pct']}% · 종가 {px_s}")
+            rationale = c.get("rationale") or []
+            if rationale:
+                for r_line in rationale:
+                    lines.append(f"   - {r_line}")
+            else:
+                lines.append(f"   - 손절 {sl_s} / 트레일링 활성 {tr_s}")
+    else:
+        lines.append("⏸️ [매수권 진입 종목 없음 — 현금 대기]")
+        if ms["size_pct"] == 0:
+            lines.append("   - 사유: 하락·충격장 보호 발동으로 신규 매수 전면 차단")
+        else:
+            lines.append("   - 사유: 10·20일 AI 앙상블 + 차트 조건을 동시에 통과한 종목 없음")
+
+    # 3. 보유 포지션 요약 (보유 종목 있을 때만)
+    pos_lines = _format_positions_section(state, market)
+    if pos_lines:
+        lines.append("")
+        lines.append("💼 [현재 PAPER 보유 현황]")
+        lines.extend(pos_lines)
+
+    # 4. 관심종목 — 차트 통과 근접 (종목별 테마 포함)
+    watch_limit = 5 if is_us_evening else 3
+    if watch:
+        lines.append("")
+        lines.append("👀 [관심종목 — 차트 조건 통과 · 근접 관측]" if not is_us_evening else "👀 [오늘 밤 관심종목 — 추세·RS돌파 근접]")
+        for w in watch[:watch_limit]:
+            px_s = _fmt_price(float(w["last_close"]), market)
+            verdict_flag = " ⚠️적자" if w.get("fund_verdict") == "적자주의" else ""
+            lines.append(f"• {_fmt_stock_label(w['name'], w['symbol'])} {px_s} · 거래량 {w['vol_ratio']:.2f}x{verdict_flag}")
+            meta_l = _fmt_meta_line(w)
+            if meta_l:
+                lines.append(f"  [{meta_l}]")
+            lines.append(f"  → {w['note']}")
+
+    # 5. 관심종목 — 상승추세 채널 파동회전 (종목별 테마 + 하단 매수선 / 상단 매도선)
+    ch_limit = 4 if is_us_evening else 3
+    if ch_watch:
+        lines.append("")
+        lines.append(
+            "📐 [관심종목 — 상승채널 파동회전 (하단 매수선↔상단 매도선)]"
+            if not is_us_evening
+            else "📐 [오늘 밤 관심종목 — 상승채널 저점매수권]"
+        )
+        for cw in ch_watch[:ch_limit]:
+            px_s = _fmt_price(float(cw["last_close"]), market)
+            lo_s = f"{cw['lower']:,.0f}" if market == "KR" else f"${cw['lower']:,.2f}"
+            up_s = f"{cw['upper']:,.0f}" if market == "KR" else f"${cw['upper']:,.2f}"
+            lines.append(
+                f"• {_fmt_stock_label(cw['name'], cw['symbol'])} {px_s} [{cw['zone']}] · 하단 {lo_s}↔상단 {up_s} (폭 {cw['width_pct']:.0f}%)"
+            )
+            meta_l = _fmt_meta_line(cw)
+            if meta_l:
+                lines.append(f"  [{meta_l}]")
+
+    # 6. 해당 시장 주도 테마 TOP 4 (한국/미국 분리)
+    t_as_of, theme_lines = load_market_theme_lines(market, theme_json_path=theme_json_path, top_n=4)
+    if theme_lines:
+        mkt_lbl = "한국" if market == "KR" else "미국"
+        t_date = f" ({t_as_of})" if t_as_of else ""
+        lines.append("")
+        lines.append(f"🔥 [{mkt_lbl} 주도 테마 TOP {len(theme_lines)}{t_date}]")
+        lines.extend(theme_lines)
+
+    lines.append("")
+    lines.append("※ PAPER 관측·참고 브리핑이며 수익을 보장하지 않습니다 (실주문 잠금).")
+    return "\n".join(lines)
+
+
+def format_buy_zone_brief(
+    state: dict,
+    market: str,
+    macro_path: Optional[Path] = MACRO_JSON,
+    theme_json_path: Optional[Path] = THEME_JSON,
+) -> str:
+    """Backward-compatible wrapper returning the market closing briefing for KR or US."""
+    slot = "kr_close" if market == "KR" else "us_morning"
+    return format_market_brief(state, market, slot=slot, macro_path=macro_path, theme_json_path=theme_json_path)
+
+
+def format_slot_brief(
+    slot: str,
+    paper_state_path: Path = PAPER_STATE,
+    macro_path: Optional[Path] = MACRO_JSON,
+    theme_json_path: Optional[Path] = THEME_JSON,
+) -> str:
+    """Load state.json and format one of `kr_close`, `us_morning`, `us_evening`."""
+    if slot not in SLOT_MARKET:
+        raise ValueError(f"지원하지 않는 브리핑 슬롯입니다: {slot}")
+    if not paper_state_path.exists():
+        return "PAPER 챔피언 원장이 아직 초기화되지 않았습니다."
+    st = json.loads(paper_state_path.read_text(encoding="utf-8"))
+    return format_market_brief(st, SLOT_MARKET[slot], slot=slot, macro_path=macro_path, theme_json_path=theme_json_path)
+
+
+def format_buy_zone_reply(market: str = "ALL", paper_state_path: Path = PAPER_STATE) -> str:
+    if not paper_state_path.exists():
+        return "PAPER 챔피언 원장이 아직 초기화되지 않았습니다."
+    st = json.loads(paper_state_path.read_text(encoding="utf-8"))
+    if market == "ALL":
+        return format_buy_zone_brief(st, "KR") + "\n\n" + ("─" * 18) + "\n\n" + format_buy_zone_brief(st, "US")
+    return format_buy_zone_brief(st, market)
+
+
+def send_briefing_slot(
+    slot: str,
+    paper_state_path: Path = PAPER_STATE,
+    macro_path: Optional[Path] = MACRO_JSON,
+    theme_json_path: Optional[Path] = THEME_JSON,
+) -> Tuple[bool, str]:
+    """Send one briefing slot (`us_morning`, `kr_close`, `us_evening`) or all 3 (`all3`) as separate messages."""
+    try:
+        token, chat_id = load_cmd_bot_config()
+    except ValueError as err:
+        return False, f"설정 오류: {err}"
+    if not paper_state_path.exists():
+        return False, "PAPER 상태 파일 없음"
+    st = json.loads(paper_state_path.read_text(encoding="utf-8"))
+    targets = (
+        ["us_morning", "kr_close", "us_evening"]
+        if slot == "all3"
+        else (list(BRIEFING_SLOTS) if slot == "all5" else [slot])
+    )
+    sent_labels: List[str] = []
+    for sl in targets:
+        if sl not in SLOT_MARKET:
+            return False, f"지원하지 않는 슬롯: {sl}"
+        mkt = SLOT_MARKET[sl]
+        text = format_market_brief(st, mkt, slot=sl, macro_path=macro_path, theme_json_path=theme_json_path)
+        ok, err = send_telegram_text(token, chat_id, text)
+        if not ok:
+            return False, f"{sl} 전송 실패 ({err})"
+        sent_labels.append(f"{sl}({SLOT_LABELS[sl]})")
+    return True, f"전송 완료: {', '.join(sent_labels)}"
+
+
+def send_buy_zone_notification(market: str = "ALL", paper_state_path: Path = PAPER_STATE) -> Tuple[bool, str]:
+    """Send KR (`kr_close`) and/or US (`us_morning`) briefings separately to the configured owner chat."""
+    if market == "ALL":
+        ok_kr, msg_kr = send_briefing_slot("kr_close", paper_state_path=paper_state_path)
+        if not ok_kr:
+            return False, msg_kr
+        ok_us, msg_us = send_briefing_slot("us_morning", paper_state_path=paper_state_path)
+        if not ok_us:
+            return False, msg_us
+        return True, "KR,US 주식매매 브리핑 각각 전송 완료"
+    slot = "kr_close" if market == "KR" else "us_morning"
+    return send_briefing_slot(slot, paper_state_path=paper_state_path)
+
+
+def handle_authorized_command(
+    sender_id: Optional[int],
+    chat_type: str,
+    text: str,
+    allowed_chat_id: int,
+    tasks_file: Path = TASKS_FILE,
+    paper_state_path: Path = PAPER_STATE,
+    theme_json_path: Path = THEME_JSON,
+    macro_path: Optional[Path] = MACRO_JSON,
+) -> Optional[str]:
+    """Authorize sender strictly and route safe PAPER-only briefing commands. Returns None if unauthorized."""
+    if chat_type != "private" or sender_id is None or sender_id != allowed_chat_id:
+        return None
+    clean = (text or "").strip()
+    if not clean:
+        return None
+    parts = clean.split(maxsplit=1)
+    cmd = parts[0].split("@")[0].lower()
+    arg = parts[1].strip() if len(parts) > 1 else ""
+
+    if cmd in ("/start", "/help"):
+        return COMMANDS_HELP
+    if cmd == "/kr":
+        return format_slot_brief("kr_close", paper_state_path=paper_state_path, macro_path=macro_path, theme_json_path=theme_json_path)
+    if cmd in ("/kr_pre", "/krpre"):
+        return format_slot_brief("kr_pre", paper_state_path=paper_state_path, macro_path=macro_path, theme_json_path=theme_json_path)
+    if cmd in ("/kr_cb", "/krcb", "/closebet"):
+        return format_slot_brief("kr_closebet", paper_state_path=paper_state_path, macro_path=macro_path, theme_json_path=theme_json_path)
+    if cmd == "/us":
+        return format_slot_brief("us_morning", paper_state_path=paper_state_path, macro_path=macro_path, theme_json_path=theme_json_path)
+    if cmd in ("/us_watch", "/uswatch"):
+        return format_slot_brief("us_evening", paper_state_path=paper_state_path, macro_path=macro_path, theme_json_path=theme_json_path)
+    if cmd == "/ops":
+        from ai_ops import format_ops_telegram_summary
+
+        return format_ops_telegram_summary()
+    if cmd == "/buy":
+        return format_buy_zone_reply("ALL", paper_state_path)
+    if cmd == "/status":
+        return format_status_reply(paper_state_path)
+    if cmd == "/plan":
+        return format_plan_reply(paper_state_path)
+    if cmd == "/theme":
+        return format_theme_reply(theme_json_path)
+    # Optional memo queue kept for backward compatibility
+    if cmd == "/task":
+        if not arg:
+            return "사용법: /task 메모내용"
+        tasks_file.parent.mkdir(parents=True, exist_ok=True)
+        entry = {
+            "at": datetime.now(KST).isoformat(timespec="seconds"),
+            "status": "queued",
+            "instruction": arg[:500],
+        }
+        with tasks_file.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        return f"✅ 메모 접수 완료 ({entry['at']})\n내용: {entry['instruction']}"
+    if cmd == "/tasks":
+        if not tasks_file.exists():
+            return "등록된 메모가 없습니다."
+        rows = [json.loads(line) for line in tasks_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+        recent = rows[-5:]
+        lines = ["📝 최근 등록 메모 (최대 5건)"]
+        for idx, r in enumerate(recent, start=1):
+            lines.append(f"{idx}. [{r['at'][5:16]}] ({r['status']}) {r['instruction']}")
+        return "\n".join(lines)
+
+    return "지원하지 않는 명령입니다. /help 로 주식매매 브리핑 명령어를 확인하세요."
+
+
+def run_test() -> int:
+    try:
+        token, chat_id = load_cmd_bot_config()
+    except ValueError as err:
+        print(f"[FAIL] 설정 오류: {err}")
+        return 1
+
+    ok_me, me, err_me = telegram_api(token, "getMe")
+    if not ok_me:
+        print(f"[FAIL] 봇 토큰 인증 실패 ({err_me})")
+        return 2
+
+    bot_user = me.get("username", "unknown_bot")
+    print(f"[OK] 봇 토큰 검증 통과: @{bot_user}")
+
+    now_s = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST")
+    msg = (
+        f"✅ [JEV 주식매매 브리핑 봇] 연결 테스트 성공!\n"
+        f"• 봇: @{bot_user}\n"
+        f"• 시각: {now_s}\n"
+        f"• 모드: PAPER 전용 · 본인 ID 잠금 활성\n\n"
+        f"{COMMANDS_HELP}"
+    )
+    ok_send, err_send = send_telegram_text(token, chat_id, msg)
+    if not ok_send:
+        hint = ""
+        if "bot can't initiate" in err_send.lower() or "chat not found" in err_send.lower() or "forbidden" in err_send.lower():
+            hint = f" → 텔레그램 앱에서 @{bot_user} 을 열어 '시작(Start)' 버튼을 먼저 한 번 누른 뒤 다시 테스트해 주세요!"
+        print(f"[FAIL] 테스트 메시지 전송 실패 ({err_send}){hint}")
+        return 3
+
+    print(f"[OK] 텔레그램 테스트 메시지 전송 완료! (@{bot_user} 채팅방을 확인해 주세요)")
+    return 0
+
+
+def run_polling() -> None:
+    token, allowed_id = load_cmd_bot_config()
+    ok_me, me, err_me = telegram_api(token, "getMe")
+    if not ok_me:
+        raise RuntimeError(f"봇 인증 실패: {err_me}")
+    bot_user = me.get("username", "unknown_bot")
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    offset = 0
+    if OFFSET_FILE.exists():
+        offset = int(json.loads(OFFSET_FILE.read_text(encoding="utf-8")).get("offset", 0))
+
+    telegram_api(
+        token,
+        "setMyCommands",
+        {
+            "commands": [
+                {"command": "kr", "description": "한국장 16:00 마감 분석 (장세·거시0~100·매수·테마)"},
+                {"command": "kr_pre", "description": "한국장 08:30 1차 리서치·매매의견"},
+                {"command": "kr_cb", "description": "한국장 14:00 종가배팅 최종 체크"},
+                {"command": "us", "description": "미국장 마감 브리핑 (장세·거시0~100·매수·테마)"},
+                {"command": "us_watch", "description": "저녁 미국장 관심종목 집중 브리핑"},
+                {"command": "ops", "description": "AI 오퍼레이션 (챔피언 vs 도전자 경쟁·복기)"},
+                {"command": "theme", "description": "한·미 주도 테마 TOP 4 및 대장·후발주"},
+                {"command": "status", "description": "한·미 장세 및 60일 OOS PAPER 계좌 현황"},
+                {"command": "plan", "description": "다음 진입 예정 종목"},
+                {"command": "help", "description": "명령어 및 브리핑 안내"},
+            ]
+        },
+    )
+    print(f"[RUNNING] @{bot_user} stock briefing bot polling started (PAPER ONLY, owner-locked)", flush=True)
+
+    while True:
+        ok, updates, _ = telegram_api(
+            token,
+            "getUpdates",
+            {"offset": offset, "timeout": 10, "allowed_updates": ["message"], "limit": 20},
+            timeout=18.0,
+        )
+        if not ok:
+            time.sleep(3.0)
+            continue
+        for upd in updates:
+            uid_upd = int(upd.get("update_id", 0))
+            if uid_upd >= offset:
+                offset = uid_upd + 1
+                OFFSET_FILE.write_text(json.dumps({"offset": offset}), encoding="utf-8")
+            msg = upd.get("message") or {}
+            chat = msg.get("chat") or {}
+            sender = msg.get("from") or {}
+            if sender.get("is_bot"):
+                continue
+            sid = sender.get("id")
+            if sid != chat.get("id"):
+                continue
+            reply = handle_authorized_command(
+                sender_id=sid if isinstance(sid, int) else None,
+                chat_type=str(chat.get("type") or ""),
+                text=str(msg.get("text") or ""),
+                allowed_chat_id=allowed_id,
+            )
+            if reply:
+                send_telegram_text(token, allowed_id, reply)
+        time.sleep(0.5)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Telegram Stock Trading Briefing Bot (PAPER ONLY)")
+    parser.add_argument("--test", action="store_true", help="Verify token & send test message")
+    parser.add_argument("--run", action="store_true", help="Run continuous command polling loop")
+    parser.add_argument(
+        "--preview-slot",
+        choices=["us_morning", "kr_pre", "kr_closebet", "kr_close", "us_evening", "all3", "all5"],
+        default="",
+        help="Print briefing slot(s) locally without sending",
+    )
+    parser.add_argument(
+        "--send-slot",
+        choices=["us_morning", "kr_pre", "kr_closebet", "kr_close", "us_evening", "all3", "all5"],
+        default="",
+        help="Send briefing slot(s) via Telegram (KR/US strictly separated)",
+    )
+    parser.add_argument("--notify", choices=["KR", "US", "ALL"], default="", help="Send market closing briefing via Telegram")
+    parser.add_argument("--preview", choices=["KR", "US", "ALL"], default="", help="Print market closing briefing locally")
+    parser.add_argument("--ops-preview", action="store_true", help="Print Champion vs Challenger AI Ops report locally")
+    parser.add_argument("--ops-notify", action="store_true", help="Send Champion vs Challenger AI Ops report via Telegram")
+    args = parser.parse_args()
+
+    if args.ops_preview:
+        from ai_ops import format_ops_telegram_summary
+
+        print(format_ops_telegram_summary())
+    elif args.ops_notify:
+        from ai_ops import format_ops_telegram_summary
+
+        try:
+            token, chat_id = load_cmd_bot_config()
+        except ValueError as err:
+            print(f"[FAIL] 설정 오류: {err}")
+            raise SystemExit(1)
+        ok, msg = send_telegram_text(token, chat_id, format_ops_telegram_summary())
+        print(f"[{'OK' if ok else 'FAIL'}] AI Ops 리포트 전송: {msg}")
+        raise SystemExit(0 if ok else 1)
+    elif args.preview_slot:
+        slots = (
+            ["us_morning", "kr_close", "us_evening"]
+            if args.preview_slot == "all3"
+            else (list(BRIEFING_SLOTS) if args.preview_slot == "all5" else [args.preview_slot])
+        )
+        print(("\n\n" + ("=" * 32) + "\n\n").join(format_slot_brief(sl) for sl in slots))
+    elif args.send_slot:
+        ok, msg = send_briefing_slot(args.send_slot)
+        print(f"[{'OK' if ok else 'FAIL'}] {msg}")
+        raise SystemExit(0 if ok else 1)
+    elif args.preview:
+        print(format_buy_zone_reply(args.preview))
+    elif args.notify:
+        ok, msg = send_buy_zone_notification(args.notify)
+        print(f"[{'OK' if ok else 'FAIL'}] {msg}")
+        raise SystemExit(0 if ok else 1)
+    elif args.run:
+        run_polling()
+    else:
+        raise SystemExit(run_test())
+
+
+if __name__ == "__main__":
+    main()
