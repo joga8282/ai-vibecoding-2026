@@ -799,6 +799,15 @@ def format_market_brief(
     macro_line = load_macro_summary_line(macro_path=macro_path, as_of_date=as_of or None)
     if macro_line:
         lines.append(f"• 거시 위험지수(0~100): {macro_line}")
+    try:
+        from index_channel_gate import format_index_channel_telegram_lines
+
+        idx_ch_lines = format_index_channel_telegram_lines(market)
+        if idx_ch_lines:
+            lines.append("• 📐 [종합지수 추세선 지지/저항 위치 (60일 채널)]")
+            lines.extend(idx_ch_lines)
+    except Exception:
+        pass
 
     # 1-b. 최선호주 (1순위 + 이유) · 차순위 (2~5위) · 보수적 진입 비중 가이드
     ops_picks_loaded, _ = _load_ops_market_snapshot(market, ops_state_path=ops_state_path)

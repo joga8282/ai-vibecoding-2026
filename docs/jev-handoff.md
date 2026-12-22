@@ -42,3 +42,15 @@
 ### 2026-12-22 텔레그램 브리핑 「흑자·실적개선 4대 급등초입 레이더 & 꼭지점수(0~100)」 통합 및 실전 발송 완료
 - 수정 파일: `scripts/jev_swing/telegram_cmd_bot.py` (`load_surge_radar_lines`, `format_surge_reply`, `/surge` 명령 추가 및 `format_market_brief` 7번 섹션 자동 연동), `scripts/jev_swing/test_swing_study.py` (37/37 통과).
 - 검증: 단위 테스트 **37/37 통과(`0.81s`)**, 실전 텔레그램 브리핑(`--notify ALL`) 발송 성공(`[OK] KR,US 주식매매 브리핑 각각 전송 완료`) — 한국·미국 각각의 장세·최선호주·매수후보·관심종목·주도테마·흑자실적개선 급등초입 후보·주요 급등주 꼭지점수 포함 확인. PAPER 전용 유지, 실주문 잠금 변경 없음.
+
+
+### 2026-12-22 4대 종합주가지수(코스피·코스닥·S&P500·나스닥) 60일 추세선 지지/저항 검증 및 텔레그램 통합 완료
+- 추가·수정 파일:
+  - `scripts/jev_swing/collect_index_channels.py`: 코스피(`^KS11`)·코스닥(`^KQ11`)·S&P500(`SPY`)·나스닥(`^IXIC`)·`QQQ` 6년 일봉(`2020-12~2026-12-22`) 수집기 → `.ai-observer/studies/jev-swing/macro-v3/indices_daily.json`.
+  - `scripts/jev_swing/index_channel_gate.py`: 무누수 60·120일 선형회귀 추세선 지지/저항 3×3 판별기, 6년 실증 5·10일 기대수익 감사, 4.5년 불리체결 1.5배 포트폴리오 Ablation (`docs/reports/2026-12-22-jev-index-channel-gate/report.md`).
+  - `scripts/jev_swing/telegram_cmd_bot.py`: `🧭 [장세 & 시황]` 최상단에 코스피+코스닥(한국) / S&P500+나스닥(미국) 60일 추세 지지선↔저항선 위치(%) 및 매매 경보 자동 표시 연동.
+  - `scripts/jev_swing/test_swing_study.py`: 38/38 통과 (`test_index_channel_gate_zero_lookahead_and_telegram_lines` 추가).
+- 핵심 검증 결론 (6년 전수 지수 데이터 + 4.5년 불리체결 1.5배 백테스트):
+  1. **실시간(`2026-12-22`) 4대 지수 진단:** 코스피 `90.0%`·코스닥 `95.0%` 모두 `하락장 × 🔴상단저항`(매수 금지 구간), S&P500 `108.2%`·나스닥 `145.5%`는 `하락 추세 상단 돌파 시도·단기과열` 확인.
+  2. **6년 지수 실증 통계:** 코스피 `BEAR_RESISTANCE(n=246)` 10일 **`-1.03%`(승률 `35.8%`)**로 최악 함정 입증; `BULL_BREAKOUT(n=122)` 10일 **`+2.35%`(승률 `63.9%`)** 1위. 반면 `SIDEWAYS_RESISTANCE`는 나스닥 `+1.25%(승률 70.6%)`·S&P500 `+0.60%(승률 66.7%)`·코스피 `+0.71%(승률 58.6%)`로 상승 전환 발사대 역할.
+  3. **포트폴리오 반영 원칙:** 기존 `M1_CLOSEBET_FUND`(불리 1.5x `+272.9%`, MDD `-15.3%`)에 지수 저항 0% 하드 차단을 일괄 강제하면 V자 돌파 초입을 놓쳐 수익이 감소(`+60.8%~+198.0%`)하므로, **본진 `M1`/`M6` 엔진은 보존하고 텔레그램 브리핑 최상단 경보 레이어로 4대 지수 지지/저항 위치를 실시간 제공**하는 방식으로 안전 통합. PAPER 전용 유지.

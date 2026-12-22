@@ -2094,6 +2094,23 @@ class TestJevSwingStudy(unittest.TestCase):
             s_rep = format_surge_reply(sp)
             self.assertIn("한국전자인증", s_rep)
 
+    def test_index_channel_gate_zero_lookahead_and_telegram_lines(self):
+        from index_channel_gate import compute_index_channel_matrix
+
+        n = 180
+        ds = [f"2026-01-{i+1:02d}" if i < 28 else f"2026-{(i//28)+1:02d}-{(i%28)+1:02d}" for i in range(n)]
+        rng = np.random.default_rng(123)
+        c1 = 100.0 * np.exp(np.cumsum(rng.normal(0.0002, 0.01, size=n)))
+        c2 = c1.copy()
+        t0 = 140
+        c2[t0 + 1 :] *= 1.75
+        st1 = compute_index_channel_matrix(ds, c1, c1 * 1.01, c1 * 0.99)
+        st2 = compute_index_channel_matrix(ds, c2, c2 * 1.01, c2 * 0.99)
+        np.testing.assert_allclose(st1["pos60"][: t0 + 1], st2["pos60"][: t0 + 1], equal_nan=True)
+        np.testing.assert_allclose(st1["mults"][: t0 + 1], st2["mults"][: t0 + 1], equal_nan=True)
+        self.assertEqual(st1["regimes"][: t0 + 1], st2["regimes"][: t0 + 1])
+        self.assertEqual(st1["zones"][: t0 + 1], st2["zones"][: t0 + 1])
+
 
 if __name__ == "__main__":
     unittest.main()
