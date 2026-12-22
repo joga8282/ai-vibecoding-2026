@@ -328,6 +328,19 @@ def load_market_theme_lines(
     return as_of or None, out
 
 
+ENGINE_FRIENDLY_LABELS: Dict[str, str] = {
+    "E1": "압축돌파초입",
+    "E2": "스프링박스복귀",
+    "E3": "대장주선점",
+    "E4": "대하락바닥반전",
+}
+
+
+def _fmt_engine_label(engines_raw: str) -> str:
+    parts = [p.strip() for p in str(engines_raw or "").split("+") if p.strip()]
+    return "+".join(ENGINE_FRIENDLY_LABELS.get(p, p) for p in parts) or str(engines_raw or "")
+
+
 def load_surge_radar_lines(
     market: str,
     surge_json_path: Optional[Path] = EARNINGS_TOP_JSON,
@@ -347,6 +360,8 @@ def load_surge_radar_lines(
     bench = [b for b in (doc.get("benchmark_top_status") or []) if b.get("market") == market]
 
     out: List[str] = []
+    if cands or bench:
+        out.append("ℹ️ 산업전망↑(높을수록 주도업종) · 꼭지위험↓(🟢<40 초입/여력 · 🟡40~64 절반익절 · 🔴65+ 종료경고)")
     if cands:
         for c in cands[:top_n]:
             px_s = _fmt_price(float(c["close"]), market)
@@ -360,18 +375,31 @@ def load_surge_radar_lines(
                 earn_bits.append(f"매출{ry:+.0f}%")
             earn_str = "/".join(earn_bits) if earn_bits else "흑자개선"
             ts = float(c.get("top_score", 0.0))
-            t_icon = "🔴" if ts >= 65 else ("🟡" if ts >= 40 else "🟢")
+            if ts >= 65:
+                top_lbl = f"🔴{ts:.0f}점(종료경고)"
+            elif ts >= 40:
+                top_lbl = f"🟡{ts:.0f}점(과열경계)"
+            else:
+                top_lbl = f"🟢{ts:.0f}점(초입·여력)"
+            eng_lbl = _fmt_engine_label(c.get("engines", ""))
             out.append(
-                f"• {_fmt_stock_label(c['name'], c['symbol'])} {px_s} [{c['engines']} · {c['sector']}({c['sector_score']:.0f}점)]"
+                f"• {_fmt_stock_label(c['name'], c['symbol'])} {px_s} [{eng_lbl} · {c['sector']} · 산업전망 {c['sector_score']:.0f}점]"
             )
-            out.append(f"  → 실적 {earn_str} · 손절 {sl_s} · 꼭지 {t_icon}{ts:.0f}점")
+            out.append(f"  → 실적 {earn_str} · 손절 {sl_s} · 꼭지위험 {top_lbl}")
     if bench:
-        out.append("  [주요 급등주 꼭지·파동 진단]")
+        out.append("  [주요 급등주 파동·꼭지 진단]")
         for b in bench[:5]:
             ts = float(b.get("top_score", 0.0))
             dd = float(b.get("dd_52w_pct", 0.0))
-            t_icon = "🔵조정바닥" if dd <= -35 else ("🔴종료경고" if ts >= 65 else ("🟡절반익절" if ts >= 40 else "🟢파동여력"))
-            out.append(f"  - {b['name']}({b['symbol']}): 꼭지 {ts:.0f}점 ({t_icon} · 52주 {dd:+.0f}%)")
+            if dd <= -35:
+                t_lbl = f"🔵{ts:.0f}점 (깊은조정·바닥재탐색 · 52주 {dd:+.0f}%)"
+            elif ts >= 65:
+                t_lbl = f"🔴{ts:.0f}점 (종료경고 · 52주 {dd:+.0f}%)"
+            elif ts >= 40:
+                t_lbl = f"🟡{ts:.0f}점 (절반익절 경계 · 52주 {dd:+.0f}%)"
+            else:
+                t_lbl = f"🟢{ts:.0f}점 (한파동 여력 · 52주 {dd:+.0f}%)"
+            out.append(f"  - {b['name']}({b['symbol']}): 꼭지위험 {t_lbl}")
     return as_of, out
 
 

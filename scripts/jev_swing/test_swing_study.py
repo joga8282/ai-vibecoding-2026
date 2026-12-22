@@ -2074,8 +2074,10 @@ class TestJevSwingStudy(unittest.TestCase):
             )
             self.assertIn("흑자·실적개선 급등초입 레이더", msg)
             self.assertIn("한국전자인증", msg)
+            self.assertIn("압축돌파초입", msg)
+            self.assertIn("산업전망 84점", msg)
             self.assertIn("지니언스", msg)
-            self.assertIn("꼭지 54점", msg)
+            self.assertIn("꼭지위험 🟡54점", msg)
             s_rep = format_surge_reply(sp)
             self.assertIn("한국전자인증", s_rep)
 
