@@ -82,3 +82,13 @@
   - `scripts/jev_swing/telegram_cmd_bot.py`: `/lab` 명령 추가 및 일일 브리핑 하단 `Data-Lab` 1줄 요약 연동.
   - `scripts/jev_swing/test_swing_study.py`: `test_data_lab_6books_decision_ledger_and_ai_ops_fixes` 추가 (40/40 통과).
 - 실데이터 검증(`data_lab.py --warmup-days 25`, 최근 25거래일 사전 워밍업 기준): **1개월 만에 6계좌 보유 `26종목` · 청산 `60건`(총 86건 체결), `Decision Ledger` `1,524건`(사후 채점 `1,260건`)** 확보 확인 (`LAB_KR_R4_CHANNEL +3.85%`, 미국 `BLOCKED_AI -2.87%`·`BLOCKED_OVERHEAT -3.01%` 방어 효과 실측). PAPER 전용 유지, 동결 `champion-paper/`·`app/`·`data/`·`.env`·실주문 잠금 무변경.
+
+
+### 2026-12-22 `Data-Lab v2` 표본 대폭 확대 (12병렬 모의계좌 · 전종목 827개 · 1개월 실시간 목표 & 1년 250일 무누수 기준선)
+- 수정·생성 파일: `scripts/jev_swing/data_lab.py`, `scripts/jev_swing/telegram_cmd_bot.py`, `scripts/jev_swing/test_swing_study.py`, `docs/reports/2026-12-22-jev-data-lab/report.md`.
+- 핵심 업그레이드:
+  - 기존 6계좌 → **12병렬 모의계좌**(한국 6 + 미국 6 · 8~10슬롯 · 전종목 827개[KR 543 + US 284]): `WIDE_SWING`, `SURGE_4ENG`, `R4_CHANNEL`, `ALL543/284_MOM`(10일 회전), `PULLBACK_DIP`(12일 회전), `SHORT_SWING`(6일 고속 회전).
+  - **1년(250거래일) 무누수 기준선(`warmup_baseline.json`/`warmup_ledger.jsonl`)과 `live_forward` 실시간 전진(`lab_state.json`/`decision_ledger.jsonl`) 파일 완전 분리** → 일일 자동 실행 초고속 유지 + OOS 오염 0%.
+  - **250일 실측 기준선:** 총 청산 **`3,472건`**(**월평균 `291.7건`** — 1개월 실시간 목표 `200건` 초과 속도!), 전수 판정 원장 **`28,968건`**(`28,465건` 사후 채점 완료, 월평균 `2,433건`).
+  - **상위 전략 실측:** `LAB_KR_R4_CHANNEL` `+36.8%`(샤프 `1.34`, `228건`), `LAB_KR_PULLBACK_DIP` `+20.9%`(샤프 `1.17`, MDD `-12.1%`, `292건`), `LAB_KR_WIDE_SWING` `+20.6%`(MDD `-12.1%`, `168건`), `LAB_US_R4_CHANNEL` `+19.1%`(샤프 `1.05`, PF `1.35`, `150건`), `LAB_US_SURGE_4ENG` `+16.8%`(MDD `-11.3%`). 대조군(`ALL_MOM`/`SHORT_SWING`)은 `-2.8% ~ -11.2%`로 노이즈·비용 한계를 명확히 대비.
+  - **필터 사후 검증(28,465건):** 한국 `BLOCKED_REGIME(898건)` 10일 `-4.36%`(승률 `32.7%`), `BLOCKED_KRX_WARN(1,636건)` `+0.36%`(승률 `44.1%`, MAE `-15.2%`) vs `ENTERED_LAB(1,307건)` `+2.79%`(승률 `52.1%`, MAE `-9.1%`); 미국 `BLOCKED_AI(1,000건)` `-0.48%`(승률 `43.5%`). PAPER 전용 유지.

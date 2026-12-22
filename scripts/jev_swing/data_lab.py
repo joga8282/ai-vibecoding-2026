@@ -1,23 +1,23 @@
-"""Data-Lab: High-Density Parallel Paper-Trading Lab (6 Books) + Full Decision Ledger (PAPER ONLY).
+"""Data-Lab v2: 12-Book High-Density Parallel Paper Lab (827 Stocks) + Full Decision Ledger (PAPER ONLY).
 
-Why this exists:
-  - Main sniper books (`M1` / `M6`) execute only ~0.8~2.7 trades/month by design (ultra-selective low-MDD).
-  - Collecting statistically meaningful forward paper data (150~300+ trades & 1,000~2,400+ filter outcomes
-    over 60~120 trading days) requires isolated parallel paper books + a full Decision Ledger that tracks
-    BOTH entered trades AND blocked/watched candidates with automatic 5d/10d/20d forward outcome grading
-    (return, MAE, MFE) — without touching main Champion/Challenger books or live order locks.
+Designed specifically to produce statistically meaningful REAL-TIME (`live_forward`) results inside
+1 MONTH (20 trading days) while strictly protecting main Champion/Challenger sniper books:
+  - 12 Parallel Paper Books (6 KR + 6 US, 8~10 slots each, including 6d fast-turnover & 10~12d pullback/mom):
+      Target real-time throughput: ~200~350 closed trades/month + ~3,000~5,000 Decision Ledger rows/month.
+  - Strictly separates `warmup` (`warmup_state.json` / `warmup_ledger.jsonl`, e.g., 250d 1-year baseline)
+    from `live_forward` (`lab_state.json` / `decision_ledger.jsonl`) so live 1-month OOS metrics have
+    ZERO warmup contamination and daily catchups stay sub-second fast!
+  - Automatic causal 5d / 10d / 20d + MAE / MFE forward outcome grading for BOTH entered and blocked stocks.
 
 Safety Boundaries (AGENTS.md):
   - Strictly PAPER ONLY. Isolated under `.ai-observer/studies/jev-swing/data-lab/`.
   - Never modifies `app/`, `data/`, `.env`, frozen `champion-paper/`, or live order locks.
-  - Strictly causal (<= t) signals and forward grading (grades 5d/10d/20d ONLY after those dates arrive).
-  - Cleanly separates `origin="live_forward"` vs `origin="causal_warmup"` so warmup never contaminates OOS.
+  - Strictly causal (<= t) signals and forward grading. Never guarantees future returns.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import math
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -44,32 +44,34 @@ from close_bet_risk_study import (  # noqa: E402
 )
 from collect_fundamentals import build_causal_fundamental_panel, load_fundamentals  # noqa: E402
 from data import MarketPanel  # noqa: E402
-from expanded_kr_study import build_bot5_v2_scores  # noqa: E402
-from features import _cross_sectional_rank, _rolling_max, _rolling_mean, _rolling_min, build_features  # noqa: E402
-from regime_switch_study import REGIME_KR_LABELS, classify_stable_regime_v2  # noqa: E402
+from features import _rolling_max, _rolling_mean, _rolling_min, build_features  # noqa: E402
+from regime_switch_study import classify_stable_regime_v2  # noqa: E402
 from reversal_channel_test import compute_reversal_channel_state  # noqa: E402
 from strategies import score_rule_momentum  # noqa: E402
 from synergy import build_absolute_momentum_guard  # noqa: E402
 
 KST = ZoneInfo("Asia/Seoul")
 DATA_LAB_DIR = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "data-lab"
-LAB_STATE_JSON = DATA_LAB_DIR / "lab_state.json"
-LEDGER_JSONL = DATA_LAB_DIR / "decision_ledger.jsonl"
-LEDGER_SUMMARY_JSON = DATA_LAB_DIR / "ledger_summary.json"
+OUT_REPORT_DIR = ROOT_DIR / "docs" / "reports" / "2026-12-22-jev-data-lab"
 
+# 1-Month Real-Time Statistical Target Goals (20 trading days)
+LIVE_1M_TARGET_DAYS = 20
+LIVE_1M_TARGET_CLOSED = 200
+LIVE_1M_TARGET_LEDGER = 3000
 
 LAB_SPECS: Dict[str, dict] = {
+    # ===================== KR 6 PARALLEL BOOKS =====================
     "LAB_KR_WIDE_SWING": {
         "market": "KR",
-        "label": "한국 완화형 스윙 (대형158 · 6슬롯 · V2/20선돌파)",
+        "label": "한국 완화형 스윙 (대형158 · 8슬롯 · 20선돌파)",
         "initial_cash": 30_000_000.0,
         "policy": {
             "stop_loss_pct": 0.07,
             "trailing_stop_pct": 0.08,
             "trailing_activate_pct": 0.08,
             "exit_below_ma20_after_days": 10,
-            "max_hold_days": 25,
-            "max_positions": 6,
+            "max_hold_days": 20,
+            "max_positions": 8,
         },
         "overheat_block": 80.0,
         "max_open_gap_pct": 0.05,
@@ -78,15 +80,15 @@ LAB_SPECS: Dict[str, dict] = {
     },
     "LAB_KR_SURGE_4ENG": {
         "market": "KR",
-        "label": "한국 급등초입 4엔진 (대중형309 · 5슬롯 · 흑자+투자경고차단)",
+        "label": "한국 급등초입 4엔진 (대중형309 · 8슬롯 · 흑자+투자경고차단)",
         "initial_cash": 30_000_000.0,
         "policy": {
             "stop_loss_pct": 0.10,
             "trailing_stop_pct": 0.12,
             "trailing_activate_pct": 0.15,
             "exit_below_ma20_after_days": None,
-            "max_hold_days": 45,
-            "max_positions": 5,
+            "max_hold_days": 30,
+            "max_positions": 8,
         },
         "overheat_block": 85.0,
         "max_open_gap_pct": 0.06,
@@ -95,32 +97,84 @@ LAB_SPECS: Dict[str, dict] = {
     },
     "LAB_KR_R4_CHANNEL": {
         "market": "KR",
-        "label": "한국 5상태 추세반전·채널지지 (대형158 · 5슬롯)",
+        "label": "한국 5상태 추세반전·채널지지 (대형158 · 8슬롯)",
         "initial_cash": 30_000_000.0,
         "policy": {
             "stop_loss_pct": 0.07,
             "trailing_stop_pct": 0.09,
             "trailing_activate_pct": 0.10,
-            "exit_below_ma20_after_days": 12,
-            "max_hold_days": 30,
-            "max_positions": 5,
+            "exit_below_ma20_after_days": 10,
+            "max_hold_days": 20,
+            "max_positions": 8,
         },
         "overheat_block": 78.0,
         "max_open_gap_pct": 0.05,
         "max_close_chase_pct": 0.06,
         "strategy": "r4_channel",
     },
+    "LAB_KR_ALL543_MOM": {
+        "market": "KR",
+        "label": "한국 전종목543 모멘텀 (10슬롯 · 10일회전 · 투자경고차단)",
+        "initial_cash": 30_000_000.0,
+        "policy": {
+            "stop_loss_pct": 0.06,
+            "trailing_stop_pct": 0.06,
+            "trailing_activate_pct": 0.07,
+            "exit_below_ma20_after_days": 5,
+            "max_hold_days": 10,
+            "max_positions": 10,
+        },
+        "overheat_block": 82.0,
+        "max_open_gap_pct": 0.05,
+        "max_close_chase_pct": 0.06,
+        "strategy": "all_mom",
+    },
+    "LAB_KR_PULLBACK_DIP": {
+        "market": "KR",
+        "label": "한국 정배열 눌림목 반등 (대중형309 · 8슬롯 · 12일회전)",
+        "initial_cash": 30_000_000.0,
+        "policy": {
+            "stop_loss_pct": 0.06,
+            "trailing_stop_pct": 0.06,
+            "trailing_activate_pct": 0.08,
+            "exit_below_ma20_after_days": 6,
+            "max_hold_days": 12,
+            "max_positions": 8,
+        },
+        "overheat_block": 75.0,
+        "max_open_gap_pct": 0.04,
+        "max_close_chase_pct": 0.05,
+        "strategy": "pullback_dip",
+    },
+    "LAB_KR_SHORT_SWING": {
+        "market": "KR",
+        "label": "한국 단기 6일 고속회전 스윙 (대형158 · 10슬롯 · 1달 표본집중)",
+        "initial_cash": 30_000_000.0,
+        "policy": {
+            "stop_loss_pct": 0.04,
+            "trailing_stop_pct": 0.04,
+            "trailing_activate_pct": 0.05,
+            "exit_below_ma20_after_days": 3,
+            "max_hold_days": 6,
+            "max_positions": 10,
+        },
+        "overheat_block": 80.0,
+        "max_open_gap_pct": 0.04,
+        "max_close_chase_pct": 0.05,
+        "strategy": "short_swing",
+    },
+    # ===================== US 6 PARALLEL BOOKS =====================
     "LAB_US_WIDE_SWING": {
         "market": "US",
-        "label": "미국 완화형 스윙 (주도284 · 6슬롯 · RS+240선+R4)",
+        "label": "미국 완화형 스윙 (주도284 · 8슬롯 · RS+240선+R4)",
         "initial_cash": 20_000.0,
         "policy": {
             "stop_loss_pct": 0.07,
             "trailing_stop_pct": 0.08,
             "trailing_activate_pct": 0.08,
             "exit_below_ma20_after_days": 10,
-            "max_hold_days": 25,
-            "max_positions": 6,
+            "max_hold_days": 20,
+            "max_positions": 8,
         },
         "overheat_block": 80.0,
         "max_open_gap_pct": 0.05,
@@ -129,15 +183,15 @@ LAB_SPECS: Dict[str, dict] = {
     },
     "LAB_US_SURGE_4ENG": {
         "market": "US",
-        "label": "미국 급등초입 4엔진 (주도284 · 5슬롯 · 흑자+급등추격차단)",
+        "label": "미국 급등초입 4엔진 (주도284 · 8슬롯 · 흑자+급등추격차단)",
         "initial_cash": 20_000.0,
         "policy": {
             "stop_loss_pct": 0.10,
             "trailing_stop_pct": 0.12,
             "trailing_activate_pct": 0.15,
             "exit_below_ma20_after_days": None,
-            "max_hold_days": 45,
-            "max_positions": 5,
+            "max_hold_days": 30,
+            "max_positions": 8,
         },
         "overheat_block": 85.0,
         "max_open_gap_pct": 0.06,
@@ -146,20 +200,71 @@ LAB_SPECS: Dict[str, dict] = {
     },
     "LAB_US_R4_CHANNEL": {
         "market": "US",
-        "label": "미국 5상태 추세반전·채널지지 (주도284 · 5슬롯 · R4)",
+        "label": "미국 5상태 추세반전·채널지지 (주도284 · 8슬롯 · R4)",
         "initial_cash": 20_000.0,
         "policy": {
             "stop_loss_pct": 0.07,
             "trailing_stop_pct": 0.09,
             "trailing_activate_pct": 0.10,
-            "exit_below_ma20_after_days": 12,
-            "max_hold_days": 30,
-            "max_positions": 5,
+            "exit_below_ma20_after_days": 10,
+            "max_hold_days": 20,
+            "max_positions": 8,
         },
         "overheat_block": 78.0,
         "max_open_gap_pct": 0.05,
         "max_close_chase_pct": 0.06,
         "strategy": "r4_channel",
+    },
+    "LAB_US_ALL284_MOM": {
+        "market": "US",
+        "label": "미국 전종목284 모멘텀 (10슬롯 · 10일회전)",
+        "initial_cash": 20_000.0,
+        "policy": {
+            "stop_loss_pct": 0.06,
+            "trailing_stop_pct": 0.06,
+            "trailing_activate_pct": 0.07,
+            "exit_below_ma20_after_days": 5,
+            "max_hold_days": 10,
+            "max_positions": 10,
+        },
+        "overheat_block": 82.0,
+        "max_open_gap_pct": 0.05,
+        "max_close_chase_pct": 0.06,
+        "strategy": "all_mom",
+    },
+    "LAB_US_PULLBACK_DIP": {
+        "market": "US",
+        "label": "미국 정배열 눌림목 반등 (284 · 8슬롯 · 12일회전)",
+        "initial_cash": 20_000.0,
+        "policy": {
+            "stop_loss_pct": 0.06,
+            "trailing_stop_pct": 0.06,
+            "trailing_activate_pct": 0.08,
+            "exit_below_ma20_after_days": 6,
+            "max_hold_days": 12,
+            "max_positions": 8,
+        },
+        "overheat_block": 75.0,
+        "max_open_gap_pct": 0.04,
+        "max_close_chase_pct": 0.05,
+        "strategy": "pullback_dip",
+    },
+    "LAB_US_SHORT_SWING": {
+        "market": "US",
+        "label": "미국 단기 6일 고속회전 스윙 (284 · 10슬롯 · 1달 표본집중)",
+        "initial_cash": 20_000.0,
+        "policy": {
+            "stop_loss_pct": 0.04,
+            "trailing_stop_pct": 0.04,
+            "trailing_activate_pct": 0.05,
+            "exit_below_ma20_after_days": 3,
+            "max_hold_days": 6,
+            "max_positions": 10,
+        },
+        "overheat_block": 80.0,
+        "max_open_gap_pct": 0.04,
+        "max_close_chase_pct": 0.05,
+        "strategy": "short_swing",
     },
 }
 
@@ -227,7 +332,6 @@ def _try_load_ai_boosters(market: str) -> Tuple[Optional[object], Optional[objec
     except Exception:
         return None, None
 
-    # 1. Prefer AI Ops latest model (includes 45-tree min_iter_guard for KR!)
     ops_state_p = AI_OPS_DIR / "ops_state.json"
     if ops_state_p.exists():
         try:
@@ -240,7 +344,6 @@ def _try_load_ai_boosters(market: str) -> Tuple[Optional[object], Optional[objec
         except Exception:
             pass
 
-    # 2. Fallback to Champion frozen models (still useful for US; KR falls back gracefully to rank/momentum)
     champ_p = CHAMP_PAPER_DIR / "state.json"
     if champ_p.exists():
         try:
@@ -255,20 +358,19 @@ def _try_load_ai_boosters(market: str) -> Tuple[Optional[object], Optional[objec
     return None, None
 
 
-def _compute_causal_surge_engines(panel: MarketPanel, aux: dict) -> Dict[str, np.ndarray]:
-    """Lightweight strictly-causal 4-engine surge signals + KRX warning/overextension guard."""
-    c = panel.close
-    h = panel.high
-    l = panel.low
-    v = panel.volume
+def _compute_causal_engines(panel: MarketPanel, aux: dict) -> Dict[str, np.ndarray]:
+    """Strictly-causal 4-engine surge + pullback + momentum + KRX investment-warning guard matrices."""
+    c, h, l = panel.close, panel.high, panel.low
     T, N = c.shape
 
     ma20 = aux["ma20"]
     ma60 = _rolling_mean(c, 60)
     ma120 = _rolling_mean(c, 120)
+    h20 = _rolling_max(h, 20)
     h60 = _rolling_max(h, 60)
     l60 = _rolling_min(l, 60)
     h252 = _rolling_max(h, 252)
+    h20_prev = np.vstack([np.full((1, N), np.nan), h20[:-1]])
     h60_prev = np.vstack([np.full((1, N), np.nan), h60[:-1]])
     l60_prev = np.vstack([np.full((1, N), np.nan), l60[:-1]])
     vol_r = aux["vol_ratio_20d"]
@@ -286,7 +388,6 @@ def _compute_causal_surge_engines(panel: MarketPanel, aux: dict) -> Dict[str, np
     l15 = _rolling_min(l, 15)
     hl15 = h15 / np.where(l15 > 0, l15, np.nan) - 1.0
 
-    # KRX investment-warning vertical spike & >35% 1-month anti-chase guard
     krx_warn = (
         (np.isfinite(ret_5d) & (ret_5d >= 0.50))
         | (np.isfinite(ret_15d) & (ret_15d >= 0.70))
@@ -295,14 +396,12 @@ def _compute_causal_surge_engines(panel: MarketPanel, aux: dict) -> Dict[str, np
     )
 
     box_w = (h60_prev - l60_prev) / np.where(l60_prev > 0, l60_prev, np.nan)
-    # E1: Compression breakout (tight box <= 40% + close breaks above 95% of 60d high + vol >= 1.3x + green bar)
     e1 = (
         np.isfinite(box_w) & (box_w <= 0.40)
         & np.isfinite(h60_prev) & (c >= h60_prev * 0.97)
         & (vol_r >= 1.30) & (ret_1d > 0.005)
         & np.isfinite(ma60) & (c > ma60)
     )
-    # E2: Spring box reclaim (dipped into bottom 35% of 60d range within last 15d, now reclaiming MA20 with volume)
     pos60 = (c - l60) / np.maximum(h60 - l60, 1e-9)
     min_pos15 = _rolling_min(pos60, 15)
     e2 = (
@@ -311,7 +410,6 @@ def _compute_causal_surge_engines(panel: MarketPanel, aux: dict) -> Dict[str, np
         & (vol_r >= 1.25) & (ret_1d > 0.005)
         & np.isfinite(ma120) & (c >= ma120 * 0.92)
     )
-    # E3: Sector/Market leader early launch (RS60 >= 80%, above MA20/MA60/MA120, vol >= 1.35x, not overextended)
     e3 = (
         np.isfinite(rs60) & (rs60 >= 0.80)
         & np.isfinite(ma20) & (c > ma20) & (c <= ma20 * 1.12)
@@ -319,18 +417,46 @@ def _compute_causal_surge_engines(panel: MarketPanel, aux: dict) -> Dict[str, np
         & np.isfinite(ma120) & (c > ma120)
         & (vol_r >= 1.35) & (ret_1d > 0.01)
     )
-    # E4: Deep drawdown reversal (down >= 30% from 52w high, reclaiming MA20 with >= 1.4x volume)
     dd52 = c / np.where(h252 > 0, h252, np.nan) - 1.0
     e4 = (
         np.isfinite(dd52) & (dd52 <= -0.30) & (dd52 >= -0.78)
         & np.isfinite(ma20) & (c > ma20) & (prev_c <= ma20 * 1.01)
         & (vol_r >= 1.40) & (ret_1d > 0.015)
     )
+
+    # All-universe 20d breakout momentum (strictly causal <= t)
+    mom20 = (
+        np.isfinite(h20_prev) & (c >= h20_prev * 0.995)
+        & np.isfinite(ma60) & (c > ma60)
+        & (vol_r >= 1.25) & (ret_1d > 0.008)
+    )
+
+    # Pullback dip inside uptrend (down 4%~13% from 20d high, above MA60/MA120, turning green today!)
+    dd20 = c / np.where(h20_prev > 0, h20_prev, np.nan) - 1.0
+    pullback = (
+        np.isfinite(dd20) & (dd20 <= -0.04) & (dd20 >= -0.13)
+        & np.isfinite(ma60) & (c >= ma60 * 0.98)
+        & np.isfinite(ma120) & (c >= ma120)
+        & (ret_1d > 0.006) & (vol_r >= 0.95)
+    )
+
+    # Fast-turnover 3~6d short swing (fresh MA20 reclaim OR 5d dip bounce with green momentum)
+    short_sw = (
+        np.isfinite(ma60) & (c >= ma60 * 0.97)
+        & (
+            (np.isfinite(ma20) & (c > ma20) & (prev_c <= ma20 * 1.01) & (ret_1d > 0.005))
+            | (np.isfinite(ret_5d) & (ret_5d <= -0.03) & (ret_1d > 0.012) & (vol_r >= 1.10))
+        )
+    )
+
     return {
         "E1": e1,
         "E2": e2,
         "E3": e3,
         "E4": e4,
+        "MOM20": mom20,
+        "PULLBACK": pullback,
+        "SHORT_SW": short_sw,
         "krx_warn": krx_warn,
         "pos60": pos60 * 100.0,
         "ret_1d": ret_1d,
@@ -367,7 +493,7 @@ def precompute_market_lab_context(
     ma120 = _rolling_mean(panel.close, 120)
     ma240 = _rolling_mean(panel.close, 240)
     ch60 = compute_causal_regression_channel(panel.close, window=60, k_up=1.35, k_dn=1.15)
-    surge = _compute_causal_surge_engines(panel, aux)
+    engines = _compute_causal_engines(panel, aux)
     rs_rule = score_rule_momentum(panel, aux, use_regime=False)
     abs_g = build_absolute_momentum_guard(panel, features, aux)
 
@@ -399,7 +525,7 @@ def precompute_market_lab_context(
         "ma120": ma120,
         "ma240": ma240,
         "ch60": ch60,
-        "surge": surge,
+        "engines": engines,
         "rs_rule": rs_rule,
         "abs_g": abs_g,
         "b10": b10,
@@ -411,7 +537,6 @@ def precompute_market_lab_context(
 
 
 def _score_day_ai(ctx: dict, t: int) -> Tuple[np.ndarray, np.ndarray]:
-    """Compute strictly causal AI prediction & cross-sectional rank at bar `t`."""
     panel: MarketPanel = ctx["panel"]
     N = panel.n_symbols
     ens_p = np.full(N, np.nan, dtype=np.float64)
@@ -431,7 +556,6 @@ def _score_day_ai(ctx: dict, t: int) -> Tuple[np.ndarray, np.ndarray]:
                 rk[order] = np.linspace(0.0, 1.0, cnt)
                 ens_r[ok] = rk
             else:
-                # Flat 2-tree booster fallback -> use RS60 rank so screening never freezes!
                 rs = ctx["aux"]["rs_60d_rank"][t]
                 ens_r[ok] = np.where(np.isfinite(rs[ok]), rs[ok], 0.5)
     else:
@@ -446,7 +570,7 @@ def generate_day_lab_signals_and_ledger(
     t: int,
     origin: str = "live_forward",
 ) -> Tuple[Dict[str, List[dict]], Dict[str, float], List[dict]]:
-    """Generate causal candidate lists for all 3 books of a market AND raw Decision Ledger records at bar `t`."""
+    """Generate causal candidate lists for all 6 books of a market AND raw Decision Ledger rows at bar `t`."""
     panel: MarketPanel = ctx["panel"]
     market = panel.market
     dt = panel.dates[t]
@@ -468,36 +592,55 @@ def generate_day_lab_signals_and_ledger(
     ch_w = ctx["ch60"]["width"][t]
     vol_r = aux["vol_ratio_20d"][t]
     rs60 = aux["rs_60d_rank"][t]
-    surge = ctx["surge"]
-    pos60_row = surge["pos60"][t]
-    ret1_row = surge["ret_1d"][t]
-    krx_warn = surge["krx_warn"][t]
+    eng_m = ctx["engines"]
+    pos60_row = eng_m["pos60"][t]
+    ret1_row = eng_m["ret_1d"][t]
+    krx_warn = eng_m["krx_warn"][t]
     ens_p, ens_r = _score_day_ai(ctx, t)
 
-    # Compute V2 chart rule lazily at bar t using panel slice (strictly causal <= t!)
     prev_c = panel.close[t - 1] if t > 0 else np.full(N, np.nan)
     c_t = panel.close[t]
     cross_ma20 = np.isfinite(ma20_row) & (c_t > ma20_row) & np.isfinite(prev_c) & (prev_c <= ma20_row * 1.015)
 
-    # Effective Lab sizing multiplier per book (allows data collection unless extreme crash / DOWN_REVERSAL)
     macro_block = macro_v >= 78.0
     dn_rev = r4_state == "DOWN_REVERSAL"
     up_rev = r4_state == "UP_REVERSAL"
     bear_trap = (reg_v2 == "BEAR") and (r4_state == "TRAPPED_RESISTANCE")
 
-    sz_wide = 0.0 if (dn_rev or macro_block) else (0.85 if up_rev else max(0.50, sz_v2))
-    sz_surge = 0.0 if (dn_rev or macro_block) else (0.90 if up_rev else max(0.50, sz_v2))
-    sz_r4 = 0.0 if (dn_rev or bear_trap or macro_block) else (1.00 if up_rev else (0.75 if r4_state == "HELD_SUPPORT" else max(0.50, sz_v2)))
+    sz_wide = 0.0 if (dn_rev or macro_block) else (0.90 if up_rev else max(0.55, sz_v2))
+    sz_surge = 0.0 if (dn_rev or macro_block) else (0.95 if up_rev else max(0.55, sz_v2))
+    sz_r4 = 0.0 if (dn_rev or bear_trap or macro_block) else (1.00 if up_rev else (0.80 if r4_state == "HELD_SUPPORT" else max(0.55, sz_v2)))
+    sz_fast = 0.0 if macro_block else (0.95 if up_rev else (0.45 if dn_rev else max(0.65, sz_v2)))
 
     book_names = (
-        ("LAB_KR_WIDE_SWING", "LAB_KR_SURGE_4ENG", "LAB_KR_R4_CHANNEL")
+        (
+            "LAB_KR_WIDE_SWING",
+            "LAB_KR_SURGE_4ENG",
+            "LAB_KR_R4_CHANNEL",
+            "LAB_KR_ALL543_MOM",
+            "LAB_KR_PULLBACK_DIP",
+            "LAB_KR_SHORT_SWING",
+        )
         if market == "KR"
-        else ("LAB_US_WIDE_SWING", "LAB_US_SURGE_4ENG", "LAB_US_R4_CHANNEL")
+        else (
+            "LAB_US_WIDE_SWING",
+            "LAB_US_SURGE_4ENG",
+            "LAB_US_R4_CHANNEL",
+            "LAB_US_ALL284_MOM",
+            "LAB_US_PULLBACK_DIP",
+            "LAB_US_SHORT_SWING",
+        )
     )
-    book_sizes = {book_names[0]: sz_wide, book_names[1]: sz_surge, book_names[2]: sz_r4}
+    book_sizes = {
+        book_names[0]: sz_wide,
+        book_names[1]: sz_surge,
+        book_names[2]: sz_r4,
+        book_names[3]: sz_fast,
+        book_names[4]: sz_wide,
+        book_names[5]: sz_fast,
+    }
     book_cands: Dict[str, List[dict]] = {bn: [] for bn in book_names}
 
-    # Build in-pool AI rank for US wide swing (strictly among RS+MA240+Abs+Prof stocks)
     if market == "US":
         us_chart = (
             np.isfinite(ctx["rs_rule"][t]) & (ctx["rs_rule"][t] > 0)
@@ -538,7 +681,6 @@ def generate_day_lab_signals_and_ledger(
         is_prof = bool(prof_row[j])
         is_kw = bool(krx_warn[j])
 
-        # Determine which chart engines fired today (BEFORE non-chart filters, so we log blocked ones too!)
         engs: List[str] = []
         if market == "KR":
             up120 = (not np.isfinite(ma120_row[j])) or (lc >= float(ma120_row[j]) * 0.96)
@@ -546,11 +688,14 @@ def generate_day_lab_signals_and_ledger(
             if wide_hit:
                 engs.append("WIDE_20MA")
         else:
-            wide_hit = bool(us_chart[j] or (rs_v >= 0.65 and ((not np.isfinite(ma240_row[j])) or lc >= float(ma240_row[j])) and cross_ma20[j] and vr_v >= 1.15 and r1_v > 0.005))
+            wide_hit = bool(
+                us_chart[j]
+                or (rs_v >= 0.65 and ((not np.isfinite(ma240_row[j])) or lc >= float(ma240_row[j])) and cross_ma20[j] and vr_v >= 1.15 and r1_v > 0.005)
+            )
             if wide_hit:
                 engs.append("RS_MA240")
 
-        surge_hits = [ek for ek in ("E1", "E2", "E3", "E4") if bool(surge[ek][t, j])]
+        surge_hits = [ek for ek in ("E1", "E2", "E3", "E4") if bool(eng_m[ek][t, j])]
         surge_hit = bool(allow_309[j] and surge_hits)
         engs.extend(surge_hits)
 
@@ -566,10 +711,21 @@ def generate_day_lab_signals_and_ledger(
         if ch_hit:
             engs.append("CH_SUP")
 
+        mom_hit = bool(eng_m["MOM20"][t, j])
+        if mom_hit:
+            engs.append("MOM20")
+
+        pb_hit = bool(allow_309[j] and eng_m["PULLBACK"][t, j] and (market == "KR" or (not np.isfinite(ma240_row[j])) or lc >= float(ma240_row[j])))
+        if pb_hit:
+            engs.append("PULLBACK")
+
+        short_hit = bool(allow_158[j] and eng_m["SHORT_SW"][t, j])
+        if short_hit:
+            engs.append("SHORT_SW")
+
         if not engs:
             continue
 
-        # Evaluate each of the 3 Lab books & record exact filter reason if blocked
         pass_books: List[str] = []
         block_reason = ""
         if not is_prof:
@@ -577,7 +733,17 @@ def generate_day_lab_signals_and_ledger(
         elif is_kw:
             block_reason = "BLOCKED_KRX_WARN"
         else:
-            # Book 0: WIDE_SWING
+            def _push(idx_b: int, score_v: float, r_txt: str) -> None:
+                bn = book_names[idx_b]
+                book_cands[bn].append({
+                    "symbol": sym, "name": m.get("name", sym), "last_close": round(lc, 2),
+                    "score": round(score_v, 4), "rs60_rank": round(rs_v * 100.0, 1),
+                    "overheat_score": round(oh_v, 1), "engines": engs,
+                    "rationale": [r_txt],
+                })
+                pass_books.append(bn)
+
+            # 0: WIDE_SWING
             if wide_hit:
                 if sz_wide <= 0.0:
                     block_reason = block_reason or "BLOCKED_REGIME"
@@ -587,15 +753,9 @@ def generate_day_lab_signals_and_ledger(
                     block_reason = block_reason or "BLOCKED_AI"
                 else:
                     sc = 0.50 * (float(inpool_rk[j]) if market == "US" else float(ens_r[j])) + 0.35 * rs_v + 0.15 * (1.0 - oh_v / 100.0)
-                    book_cands[book_names[0]].append({
-                        "symbol": sym, "name": m.get("name", sym), "last_close": round(lc, 2),
-                        "score": round(sc, 4), "rs60_rank": round(rs_v * 100.0, 1),
-                        "overheat_score": round(oh_v, 1), "engines": engs,
-                        "rationale": [f"Data-Lab 완화스윙({','.join(engs)}) · RS {rs_v*100:.0f}% · 과열 {oh_v:.0f}"],
-                    })
-                    pass_books.append(book_names[0])
+                    _push(0, sc, f"완화스윙({','.join(engs)}) · RS {rs_v*100:.0f}% · 과열 {oh_v:.0f}")
 
-            # Book 1: SURGE_4ENG
+            # 1: SURGE_4ENG
             if surge_hit:
                 if sz_surge <= 0.0:
                     block_reason = block_reason or "BLOCKED_REGIME"
@@ -603,30 +763,48 @@ def generate_day_lab_signals_and_ledger(
                     block_reason = block_reason or "BLOCKED_OVERHEAT"
                 else:
                     sc = 0.40 * min(1.0, len(surge_hits) / 2.0) + 0.35 * rs_v + 0.25 * float(ens_r[j])
-                    book_cands[book_names[1]].append({
-                        "symbol": sym, "name": m.get("name", sym), "last_close": round(lc, 2),
-                        "score": round(sc, 4), "rs60_rank": round(rs_v * 100.0, 1),
-                        "overheat_score": round(oh_v, 1), "engines": surge_hits,
-                        "rationale": [f"Data-Lab 급등초입({','.join(surge_hits)}) · 거래량 {vr_v:.1f}x · 과열 {oh_v:.0f}"],
-                    })
-                    pass_books.append(book_names[1])
+                    _push(1, sc, f"급등초입({','.join(surge_hits)}) · 거래량 {vr_v:.1f}x")
 
-            # Book 2: R4_CHANNEL
+            # 2: R4_CHANNEL
             if ch_hit or (up_rev and wide_hit):
                 if sz_r4 <= 0.0:
                     block_reason = block_reason or "BLOCKED_REGIME"
                 elif oh_v >= float(LAB_SPECS[book_names[2]]["overheat_block"]):
                     block_reason = block_reason or "BLOCKED_OVERHEAT"
                 else:
-                    z_bonus = max(0.0, min(1.0, (-float(ch_z[j])) / 2.0)) if np.isfinite(ch_z[j]) else 0.5
-                    sc = 0.45 * z_bonus + 0.35 * float(ens_r[j]) + 0.20 * rs_v
-                    book_cands[book_names[2]].append({
-                        "symbol": sym, "name": m.get("name", sym), "last_close": round(lc, 2),
-                        "score": round(sc, 4), "rs60_rank": round(rs_v * 100.0, 1),
-                        "overheat_score": round(oh_v, 1), "engines": engs,
-                        "rationale": [f"Data-Lab R4채널({r4_state} · z={float(ch_z[j]) if np.isfinite(ch_z[j]) else 0:.2f})"],
-                    })
-                    pass_books.append(book_names[2])
+                    z_b = max(0.0, min(1.0, (-float(ch_z[j])) / 2.0)) if np.isfinite(ch_z[j]) else 0.5
+                    sc = 0.45 * z_b + 0.35 * float(ens_r[j]) + 0.20 * rs_v
+                    _push(2, sc, f"R4채널({r4_state} · z={float(ch_z[j]) if np.isfinite(ch_z[j]) else 0:.2f})")
+
+            # 3: ALL_MOM (All 543 KR / 284 US momentum breakout!)
+            if mom_hit:
+                if sz_fast <= 0.0:
+                    block_reason = block_reason or "BLOCKED_REGIME"
+                elif oh_v >= float(LAB_SPECS[book_names[3]]["overheat_block"]):
+                    block_reason = block_reason or "BLOCKED_OVERHEAT"
+                else:
+                    sc = 0.45 * rs_v + 0.35 * float(ens_r[j]) + 0.20 * min(1.0, vr_v / 3.0)
+                    _push(3, sc, f"전종목모멘텀(20일돌파) · 거래량 {vr_v:.1f}x · RS {rs_v*100:.0f}%")
+
+            # 4: PULLBACK_DIP (Uptrend dip rebound!)
+            if pb_hit:
+                if sz_wide <= 0.0:
+                    block_reason = block_reason or "BLOCKED_REGIME"
+                elif oh_v >= float(LAB_SPECS[book_names[4]]["overheat_block"]):
+                    block_reason = block_reason or "BLOCKED_OVERHEAT"
+                else:
+                    sc = 0.40 * float(ens_r[j]) + 0.35 * rs_v + 0.25 * (1.0 - oh_v / 100.0)
+                    _push(4, sc, f"정배열눌림목반등 · RS {rs_v*100:.0f}% · 과열 {oh_v:.0f}")
+
+            # 5: SHORT_SWING (Fast 3~6d turnover for rapid 1-month real-time validation!)
+            if short_hit:
+                if sz_fast <= 0.0:
+                    block_reason = block_reason or "BLOCKED_REGIME"
+                elif oh_v >= float(LAB_SPECS[book_names[5]]["overheat_block"]):
+                    block_reason = block_reason or "BLOCKED_OVERHEAT"
+                else:
+                    sc = 0.45 * float(ens_r[j]) + 0.35 * rs_v + 0.20 * min(1.0, vr_v / 2.5)
+                    _push(5, sc, f"단기6일고속회전 · 거래량 {vr_v:.1f}x · 과열 {oh_v:.0f}")
 
         decision = "SCHEDULED_LAB" if pass_books else (block_reason or "WATCH_ONLY")
         ledger_entries.append({
@@ -665,18 +843,15 @@ def generate_day_lab_signals_and_ledger(
 
     for bn in book_names:
         book_cands[bn].sort(key=lambda x: (-x["score"], -x["rs60_rank"], x["symbol"]))
-        book_cands[bn] = book_cands[bn][:10]
+        book_cands[bn] = book_cands[bn][:12]
 
     return book_cands, book_sizes, ledger_entries
 
 
 def grade_ledger_outcomes(rows: List[dict], panels_by_market: Dict[str, MarketPanel]) -> int:
     """Strictly causal forward outcome grading: grades 5d/10d/20d/MAE/MFE ONLY when those dates exist."""
-    date_index: Dict[str, Dict[str, int]] = {}
-    sym_index: Dict[str, Dict[str, int]] = {}
-    for mk, p in panels_by_market.items():
-        date_index[mk] = {d: i for i, d in enumerate(p.dates)}
-        sym_index[mk] = {s: j for j, s in enumerate(p.symbols)}
+    date_index = {mk: {d: i for i, d in enumerate(p.dates)} for mk, p in panels_by_market.items()}
+    sym_index = {mk: {s: j for j, s in enumerate(p.symbols)} for mk, p in panels_by_market.items()}
 
     updated = 0
     for r in rows:
@@ -766,9 +941,8 @@ def summarize_ledger(rows: List[dict]) -> dict:
 
 
 def _bars_today_dict(panel: MarketPanel, aux: dict, t: int) -> Dict[str, dict]:
-    bars: Dict[str, dict] = {}
-    for j, sym in enumerate(panel.symbols):
-        bars[sym] = {
+    return {
+        sym: {
             "open": float(panel.open[t, j]),
             "high": float(panel.high[t, j]),
             "low": float(panel.low[t, j]),
@@ -776,64 +950,37 @@ def _bars_today_dict(panel: MarketPanel, aux: dict, t: int) -> Dict[str, dict]:
             "volume": float(panel.volume[t, j]),
             "ma20": (float(aux["ma20"][t, j]) if np.isfinite(aux["ma20"][t, j]) else None),
         }
-    return bars
+        for j, sym in enumerate(panel.symbols)
+    }
 
 
-def run_data_lab(
-    lab_dir: Path = DATA_LAB_DIR,
-    markets: Tuple[str, ...] = ("KR", "US"),
-    warmup_days: int = 0,
-    panels_override: Optional[Dict[str, Tuple[MarketPanel, Dict[str, dict]]]] = None,
-    use_ai_boosters: bool = True,
-) -> dict:
-    """Initialize (if needed) and idempotently step all 6 Data-Lab paper books + Decision Ledger."""
-    lab_dir.mkdir(parents=True, exist_ok=True)
-    state_path = lab_dir / "lab_state.json"
-    ledger_path = lab_dir / "decision_ledger.jsonl"
-    summary_path = lab_dir / "ledger_summary.json"
-
-    panels_map: Dict[str, Tuple[MarketPanel, Dict[str, dict]]] = {}
-    for mk in markets:
-        if panels_override and mk in panels_override:
-            panels_map[mk] = panels_override[mk]
-        else:
-            panels_map[mk] = _load_expanded_panel(mk)
-
-    state: dict
-    if state_path.exists():
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-    else:
-        state = {
-            "schema_version": 1,
-            "mode": "PAPER_DATA_LAB_ONLY",
-            "created_at_kst": datetime.now(KST).isoformat(timespec="seconds"),
-            "books": {},
-            "market_meta": {},
-        }
-
-    ledger_rows = _load_ledger_rows(ledger_path)
-    ledger_by_id: Dict[str, dict] = {r["id"]: r for r in ledger_rows if "id" in r}
-    new_ledger_added = 0
+def _run_books_over_indices(
+    state: dict,
+    ledger_rows: List[dict],
+    ledger_by_id: Dict[str, dict],
+    markets: Tuple[str, ...],
+    panels_map: Dict[str, Tuple[MarketPanel, Dict[str, dict]]],
+    use_ai_boosters: bool,
+    warmup_days: int,
+    origin_mode: str,
+) -> Tuple[Dict[str, int], int]:
+    """Core chronological stepping loop shared by clean live forward lab and causal warmup baseline."""
     stepped_days: Dict[str, int] = {}
+    new_ledger_added = 0
 
     for mk in markets:
         panel, sym_meta = panels_map[mk]
         ctx = precompute_market_lab_context(panel, sym_meta, use_ai_boosters=use_ai_boosters)
         mk_books = [bn for bn, sp in LAB_SPECS.items() if sp["market"] == mk]
 
-        # Initialize books if missing
-        need_init = any(bn not in state["books"] for bn in mk_books)
-        if need_init:
+        missing_books = [bn for bn in mk_books if bn not in state["books"]]
+        if missing_books:
             start_idx = max(125, panel.n_days - 1 - max(0, int(warmup_days)))
             init_date = panel.dates[start_idx]
-            for bn in mk_books:
-                if bn not in state["books"]:
-                    state["books"][bn] = _new_lab_book(bn, LAB_SPECS[bn], init_date)
-            # Seed initial day's pending candidates & ledger
-            cands0, _, led0 = generate_day_lab_signals_and_ledger(
-                ctx, start_idx, origin=("causal_warmup" if warmup_days > 0 else "live_forward")
-            )
-            for bn in mk_books:
+            for bn in missing_books:
+                state["books"][bn] = _new_lab_book(bn, LAB_SPECS[bn], init_date)
+            cands0, _, led0 = generate_day_lab_signals_and_ledger(ctx, start_idx, origin=origin_mode)
+            for bn in missing_books:
                 state["books"][bn]["pending_buys"] = cands0[bn]
             for r in led0:
                 if r["id"] not in ledger_by_id:
@@ -841,30 +988,27 @@ def run_data_lab(
                     ledger_rows.append(r)
                     new_ledger_added += 1
 
-        # Determine chronological dates to step strictly > last_processed_date
         last_proc = min(str(state["books"][bn].get("last_processed_date") or "") for bn in mk_books)
         step_indices = [i for i, d in enumerate(panel.dates) if d > last_proc]
-        warmup_cutoff_idx = panel.n_days - 1 if warmup_days > 0 else -1
         stepped_days[mk] = len(step_indices)
 
         for t in step_indices:
             dt = panel.dates[t]
-            origin = "causal_warmup" if (warmup_days > 0 and t <= warmup_cutoff_idx) else "live_forward"
             bars_today = _bars_today_dict(panel, ctx["aux"], t)
             oh_today = {
                 panel.symbols[j]: float(ctx["oh_mat"][t, j])
                 for j in range(panel.n_symbols)
                 if np.isfinite(ctx["oh_mat"][t, j])
             }
-            next_cands, book_sizes, led_today = generate_day_lab_signals_and_ledger(ctx, t, origin=origin)
-
-            # Record previous-day scheduled entries that actually entered vs got blocked by gap/chase/overheat today
+            next_cands, book_sizes, led_today = generate_day_lab_signals_and_ledger(ctx, t, origin=origin_mode)
             prev_dt = panel.dates[t - 1] if t > 0 else ""
+
             for bn in mk_books:
                 book = state["books"][bn]
                 if str(book.get("last_processed_date") or "") >= dt:
                     continue
                 prev_pos_syms = set(book["positions"].keys())
+                prev_closed_n = len(book["closed_trades"])
                 step_challenger_book_one_day(
                     book=book,
                     trade_date=dt,
@@ -873,7 +1017,8 @@ def run_data_lab(
                     entry_size_mult=book_sizes[bn],
                     overheat_today=oh_today,
                 )
-                # Update yesterday's ledger rows with actual execution outcome (ENTERED_LAB vs BLOCKED_GAP_CHASE)
+                for tr in book["closed_trades"][prev_closed_n:]:
+                    tr["origin"] = origin_mode
                 if prev_dt:
                     new_pos_syms = set(book["positions"].keys()) - prev_pos_syms
                     for s in new_pos_syms:
@@ -900,11 +1045,114 @@ def run_data_lab(
             "last_regime_v2": str(ctx["states_v2"][-1]),
         }
 
-    # Grade forward 5d / 10d / 20d outcomes strictly causally
+    return stepped_days, new_ledger_added
+
+
+def run_causal_warmup_baseline(
+    lab_dir: Path = DATA_LAB_DIR,
+    warmup_days: int = 250,
+    markets: Tuple[str, ...] = ("KR", "US"),
+    panels_override: Optional[Dict[str, Tuple[MarketPanel, Dict[str, dict]]]] = None,
+    use_ai_boosters: bool = True,
+    write_report: bool = True,
+) -> dict:
+    """Build isolated 250d (1-year) strictly-causal warmup baseline without touching live_forward state."""
+    lab_dir.mkdir(parents=True, exist_ok=True)
+    panels_map = {
+        mk: (panels_override[mk] if (panels_override and mk in panels_override) else _load_expanded_panel(mk))
+        for mk in markets
+    }
+    state = {
+        "schema_version": 2,
+        "mode": "PAPER_DATA_LAB_CAUSAL_WARMUP",
+        "warmup_days": int(warmup_days),
+        "created_at_kst": datetime.now(KST).isoformat(timespec="seconds"),
+        "books": {},
+        "market_meta": {},
+    }
+    ledger_rows: List[dict] = []
+    ledger_by_id: Dict[str, dict] = {}
+    stepped_days, added = _run_books_over_indices(
+        state, ledger_rows, ledger_by_id, markets, panels_map, use_ai_boosters, warmup_days=int(warmup_days), origin_mode="causal_warmup"
+    )
     graded_now = grade_ledger_outcomes(ledger_rows, {mk: panels_map[mk][0] for mk in markets})
     summary = summarize_ledger(ledger_rows)
+    book_metrics = {bn: compute_book_metrics(b) for bn, b in state["books"].items()}
+    state["book_metrics"] = book_metrics
+    state["updated_at_kst"] = datetime.now(KST).isoformat(timespec="seconds")
 
-    # Refresh per-book metrics
+    # Save compact warmup baseline (keep daily live catchup fast by separating warmup files!)
+    compact_state = {
+        "schema_version": state["schema_version"],
+        "mode": state["mode"],
+        "warmup_days": state["warmup_days"],
+        "updated_at_kst": state["updated_at_kst"],
+        "market_meta": state["market_meta"],
+        "book_metrics": book_metrics,
+        "total_open_positions": sum(len(b.get("positions") or {}) for b in state["books"].values()),
+        "total_closed_trades": sum(len(b.get("closed_trades") or []) for b in state["books"].values()),
+    }
+    _atomic_write_json(lab_dir / "warmup_baseline.json", compact_state)
+    _save_ledger_rows(lab_dir / "warmup_ledger.jsonl", ledger_rows)
+    _atomic_write_json(lab_dir / "warmup_summary.json", summary)
+    if write_report:
+        _write_data_lab_report(lab_dir, OUT_REPORT_DIR / "report.md")
+
+    return {
+        "ok": True,
+        "warmup_days": int(warmup_days),
+        "stepped_days": stepped_days,
+        "total_ledger_records": len(ledger_rows),
+        "graded_outcomes": graded_now,
+        "total_open_positions": compact_state["total_open_positions"],
+        "total_closed_trades": compact_state["total_closed_trades"],
+        "book_metrics": book_metrics,
+        "warmup_summary": summary,
+    }
+
+
+def run_data_lab(
+    lab_dir: Path = DATA_LAB_DIR,
+    markets: Tuple[str, ...] = ("KR", "US"),
+    warmup_days: int = 0,
+    reset_live: bool = False,
+    panels_override: Optional[Dict[str, Tuple[MarketPanel, Dict[str, dict]]]] = None,
+    use_ai_boosters: bool = True,
+) -> dict:
+    """Initialize (if needed) and idempotently step all 12 live_forward Data-Lab books + Decision Ledger."""
+    lab_dir.mkdir(parents=True, exist_ok=True)
+    state_path = lab_dir / "lab_state.json"
+    ledger_path = lab_dir / "decision_ledger.jsonl"
+    summary_path = lab_dir / "ledger_summary.json"
+
+    panels_map = {
+        mk: (panels_override[mk] if (panels_override and mk in panels_override) else _load_expanded_panel(mk))
+        for mk in markets
+    }
+
+    if reset_live or not state_path.exists():
+        state = {
+            "schema_version": 2,
+            "mode": "PAPER_DATA_LAB_LIVE_FORWARD",
+            "created_at_kst": datetime.now(KST).isoformat(timespec="seconds"),
+            "live_start_dates": {mk: panels_map[mk][0].dates[-1] for mk in markets},
+            "books": {},
+            "market_meta": {},
+        }
+        ledger_rows: List[dict] = []
+    else:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state.setdefault("live_start_dates", {mk: panels_map[mk][0].dates[-1] for mk in markets})
+        ledger_rows = _load_ledger_rows(ledger_path)
+
+    ledger_by_id = {r["id"]: r for r in ledger_rows if "id" in r}
+    origin_mode = "causal_warmup" if warmup_days > 0 else "live_forward"
+    stepped_days, new_ledger_added = _run_books_over_indices(
+        state, ledger_rows, ledger_by_id, markets, panels_map, use_ai_boosters, warmup_days=int(warmup_days), origin_mode=origin_mode
+    )
+
+    graded_now = grade_ledger_outcomes(ledger_rows, {mk: panels_map[mk][0] for mk in markets})
+    summary = summarize_ledger(ledger_rows)
     book_metrics = {bn: compute_book_metrics(b) for bn, b in state["books"].items()}
     state["book_metrics"] = book_metrics
     state["updated_at_kst"] = datetime.now(KST).isoformat(timespec="seconds")
@@ -928,57 +1176,123 @@ def run_data_lab(
     }
 
 
+def _write_data_lab_report(lab_dir: Path, out_md: Path) -> None:
+    out_md.parent.mkdir(parents=True, exist_ok=True)
+    wb_p = lab_dir / "warmup_baseline.json"
+    ws_p = lab_dir / "warmup_summary.json"
+    wb = json.loads(wb_p.read_text(encoding="utf-8")) if wb_p.exists() else {}
+    ws = json.loads(ws_p.read_text(encoding="utf-8")) if ws_p.exists() else {}
+
+    lines = [
+        "# JEV Data-Lab v2 (12병렬 모의계좌 · 전종목 827개 · 전수 판정 원장) 검증 보고서 (PAPER ONLY)",
+        "",
+        f"- 갱신 시각: `{wb.get('updated_at_kst', datetime.now(KST).isoformat(timespec='seconds'))}`",
+        f"- 무누수 사전 워밍업 기간: **최근 `{wb.get('warmup_days', 0)}`거래일 (약 1년, 상승·횡보·하락 전 장세 포함)**",
+        f"- 12계좌 누적 청산 거래: **`{wb.get('total_closed_trades', 0):,}`건** (현재 보유 `{wb.get('total_open_positions', 0)}`종목)",
+        f"- 전수 판정 원장 (`warmup_ledger.jsonl`): **`{ws.get('total_records', 0):,}`건** (진입 + 차단 + 관찰 전수)",
+        f"- 1개월(`20거래일`) 실시간 전진(`live_forward`) 목표: 청산 **`{LIVE_1M_TARGET_CLOSED}`건+** · 판정원장 **`{LIVE_1M_TARGET_LEDGER:,}`건+**",
+        "",
+        "## 1. 12병렬 모의계좌 1년(250거래일) 무누수 성적표",
+        "| 계좌 | 시장 | 수익률 | 샤프 | MDD | 청산수 | 승률 | 손익비(PF) | 평균보유일 | 월평균 청산 |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    bm = wb.get("book_metrics") or {}
+    w_months = max(1.0, float(wb.get("warmup_days") or 250) / 21.0)
+    for bn, spec in LAB_SPECS.items():
+        m = bm.get(bn)
+        if not m:
+            continue
+        nt = int(m.get("n_trades") or 0)
+        lines.append(
+            f"| `{bn}` | {spec['market']} | **{m['total_ret_pct']:+.1f}%** | {m['sharpe']:.2f} | {m['mdd_pct']:+.1f}% | "
+            f"**{nt}** | {m['win_rate_pct']:.1f}% | {m.get('profit_factor', 0.0):.2f} | {m.get('avg_hold_days', 0.0):.1f}일 | **{nt / w_months:.1f}건/월** |"
+        )
+
+    lines.append("")
+    lines.append("## 2. 필터별 5·10·20거래일 사후 성적표 (진입 vs 차단 검증 — 1년 전수)")
+    lines.append("| 시장 | 판정 구분 | 총건수 | 10일 채점 | 5일 평균 | **10일 평균** | **10일 승률** | MAE(최대낙폭) | MFE(최대상승) | 20일 평균 |")
+    lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for g in (ws.get("groups") or []):
+        if (g.get("graded_10d") or 0) < 5:
+            continue
+        r5s = f"{g['avg_5d_pct']:+.2f}%" if g.get("avg_5d_pct") is not None else "—"
+        r20s = f"{g['avg_20d_pct']:+.2f}%" if g.get("avg_20d_pct") is not None else "—"
+        lines.append(
+            f"| {g['market']} | `{g['decision']}` | {g['count']:,} | {g['graded_10d']:,} | {r5s} | "
+            f"**{g['avg_10d_pct']:+.2f}%** | **{g['win_10d_pct']:.1f}%** | {g['avg_mae_10d_pct']:+.1f}% | {g['avg_mfe_10d_pct']:+.1f}% | {r20s} |"
+        )
+    lines.append("")
+    lines.append("> ※ 본 보고서는 오프라인 과거 무누수 시뮬레이션 기준선(`causal_warmup`)이며 미래 수익을 보장하지 않습니다. 내일부터 쌓이는 `live_forward` 실시간 성적표는 완전히 분리 기록됩니다 (PAPER 전용).")
+    out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def format_data_lab_telegram_summary(lab_dir: Path = DATA_LAB_DIR, compact: bool = False) -> str:
-    """Format Data-Lab 6-book paper stats & Decision Ledger count for Telegram `/lab` or footer."""
+    """Format 12-book Data-Lab 1-month real-time tracker + 1-year baseline for Telegram `/lab` or footer."""
     state_p = lab_dir / "lab_state.json"
     summ_p = lab_dir / "ledger_summary.json"
-    if not state_p.exists():
+    wb_p = lab_dir / "warmup_baseline.json"
+    ws_p = lab_dir / "warmup_summary.json"
+
+    if not state_p.exists() and not wb_p.exists():
         return "🧪 Data-Lab 모의 관측실이 아직 초기화되지 않았습니다."
-    st = json.loads(state_p.read_text(encoding="utf-8"))
+
+    st = json.loads(state_p.read_text(encoding="utf-8")) if state_p.exists() else {}
     sm = json.loads(summ_p.read_text(encoding="utf-8")) if summ_p.exists() else {}
+    wb = json.loads(wb_p.read_text(encoding="utf-8")) if wb_p.exists() else {}
+    ws = json.loads(ws_p.read_text(encoding="utf-8")) if ws_p.exists() else {}
+
     books = st.get("books") or {}
     bm = st.get("book_metrics") or {}
+    live_open = sum(len(b.get("positions") or {}) for b in books.values())
+    live_closed = sum(len(b.get("closed_trades") or []) for b in books.values())
+    live_days = max((max(0, len(b.get("equity_history") or []) - 1) for b in books.values()), default=0)
+    live_led = int(sm.get("live_forward_records") or sm.get("total_records") or 0)
 
-    tot_open = sum(len(b.get("positions") or {}) for b in books.values())
-    tot_closed = sum(len(b.get("closed_trades") or []) for b in books.values())
-    tot_led = int(sm.get("total_records") or 0)
-    live_led = int(sm.get("live_forward_records") or 0)
+    warm_closed = int(wb.get("total_closed_trades") or 0)
+    warm_led = int(ws.get("total_records") or 0)
 
     if compact:
         return (
-            f"🧪 Data-Lab(6계좌): 보유 {tot_open}건 · 누적청산 {tot_closed}건 · "
-            f"전수판정로그 {tot_led:,}건(실전전진 {live_led:,}건)"
+            f"🧪 Data-Lab(12계좌·1달목표): 실시간 {live_days}/{LIVE_1M_TARGET_DAYS}일 · "
+            f"청산 {live_closed}/{LIVE_1M_TARGET_CLOSED}건(보유 {live_open}) · "
+            f"전진원장 {live_led:,}건 | 1년기준선 {warm_closed:,}건/{warm_led:,}행"
         )
 
     lines = [
-        "🧪 [JEV Data-Lab — 대량 모의매매 & 전수 판정 원장 (PAPER ONLY)]",
-        f"• 기준 갱신: {st.get('updated_at_kst', '—')}",
-        f"• 6계좌 합산: 현재 보유 {tot_open}종목 · 누적 청산 {tot_closed}건",
-        f"• 전수 판정 원장(Decision Ledger): 총 {tot_led:,}건 (실전 전진 {live_led:,}건 · 사전 워밍업 {int(sm.get('causal_warmup_records') or 0):,}건)",
-        "",
-        "📊 [병렬 모의 6계좌 현황]",
+        "🧪 [JEV Data-Lab v2 — 12계좌 1개월 실시간 검증실 (PAPER ONLY)]",
+        f"• 기준 갱신: {st.get('updated_at_kst') or wb.get('updated_at_kst', '—')}",
+        f"• 🚀 1개월 실시간 전진 진척: {live_days}/{LIVE_1M_TARGET_DAYS}거래일 · 청산 {live_closed}/{LIVE_1M_TARGET_CLOSED}건 (보유 {live_open}) · 판정원장 {live_led:,}/{LIVE_1M_TARGET_LEDGER:,}건",
     ]
-    for bn in LAB_SPECS:
-        b = books.get(bn)
-        if not b:
-            continue
-        m = bm.get(bn) or compute_book_metrics(b)
-        flag = "🇰🇷" if b["market"] == "KR" else "🇺🇸"
-        n_cl = len(b.get("closed_trades") or [])
+    if warm_closed or warm_led:
         lines.append(
-            f"{flag} {bn} ({b.get('last_processed_date','—')}): "
-            f"수익 {m['total_ret_pct']:+.2f}% · 보유 {len(b.get('positions') or {})} · 청산 {n_cl}건(승률 {m.get('win_rate_pct', 0.0):.0f}%)"
+            f"• 📚 1년({wb.get('warmup_days', 250)}일) 무누수 기준선: 청산 {warm_closed:,}건 · 판정원장 {warm_led:,}건 (실전과 엄격 분리)"
         )
 
-    groups = sm.get("groups") or []
-    graded_grps = [g for g in groups if (g.get("graded_10d") or 0) >= 3]
-    if graded_grps:
+    if books:
         lines.append("")
-        lines.append("🔎 [필터별 10거래일 사후 성적표 (진입 vs 차단 검증)]")
-        for g in graded_grps[:8]:
-            tag = "전진" if g["origin"] == "live_forward" else "워밍업"
+        lines.append("📊 [실시간 전진 12계좌 현황]")
+        for bn in LAB_SPECS:
+            b = books.get(bn)
+            if not b:
+                continue
+            m = bm.get(bn) or compute_book_metrics(b)
+            n_cl = len(b.get("closed_trades") or [])
+            flag = "🇰🇷" if b["market"] == "KR" else "🇺🇸"
             lines.append(
-                f"• [{g['market']}·{tag}] {g['decision']} ({g['graded_10d']}건): "
+                f"{flag} {bn}: {m['total_ret_pct']:+.2f}% · 보유 {len(b.get('positions') or {})} · 청산 {n_cl}건"
+            )
+
+    ref_groups = [g for g in (sm.get("groups") or []) if (g.get("graded_10d") or 0) >= 3]
+    src_lbl = "실전 전진"
+    if not ref_groups:
+        ref_groups = [g for g in (ws.get("groups") or []) if (g.get("graded_10d") or 0) >= 10]
+        src_lbl = "1년 기준선"
+    if ref_groups:
+        lines.append("")
+        lines.append(f"🔎 [필터별 10거래일 사후 성적표 ({src_lbl})]")
+        for g in ref_groups[:8]:
+            lines.append(
+                f"• [{g['market']}] {g['decision']} ({g['graded_10d']:,}건): "
                 f"10일 {g['avg_10d_pct']:+.2f}% (승률 {g['win_10d_pct']:.0f}%, MAE {g['avg_mae_10d_pct']:+.1f}%/MFE {g['avg_mfe_10d_pct']:+.1f}%)"
             )
 
@@ -988,18 +1302,22 @@ def format_data_lab_telegram_summary(lab_dir: Path = DATA_LAB_DIR, compact: bool
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="JEV Data-Lab (6 Parallel Paper Books + Decision Ledger, PAPER ONLY)")
-    parser.add_argument("--init", action="store_true", help="Initialize clean forward Data-Lab (0 warmup)")
-    parser.add_argument("--step", action="store_true", help="Step all new trading days idempotently")
-    parser.add_argument("--warmup-days", type=int, default=0, help="Causal historical warmup days (tagged origin=causal_warmup)")
-    parser.add_argument("--status", action="store_true", help="Print Telegram-ready Data-Lab status")
+    parser = argparse.ArgumentParser(description="JEV Data-Lab v2 (12 Parallel Paper Books + Decision Ledger, PAPER ONLY)")
+    parser.add_argument("--init", action="store_true", help="Reset & initialize clean live_forward 12 books from latest date")
+    parser.add_argument("--step", action="store_true", help="Step all new live_forward trading days idempotently")
+    parser.add_argument("--warmup-baseline", type=int, default=0, help="Build isolated N-day causal warmup baseline (e.g. 250)")
+    parser.add_argument("--status", action="store_true", help="Print Telegram-ready Data-Lab v2 status")
     args = parser.parse_args()
 
     if args.status:
         print(format_data_lab_telegram_summary(DATA_LAB_DIR, compact=False))
         return
-    res = run_data_lab(DATA_LAB_DIR, warmup_days=int(args.warmup_days))
-    print(json.dumps({k: v for k, v in res.items() if k != "ledger_summary"}, ensure_ascii=False, indent=2))
+    if args.warmup_baseline > 0:
+        wres = run_causal_warmup_baseline(DATA_LAB_DIR, warmup_days=int(args.warmup_baseline))
+        print(json.dumps({k: v for k, v in wres.items() if k != "warmup_summary"}, ensure_ascii=False, indent=2))
+    if args.init or args.step or args.warmup_baseline == 0:
+        res = run_data_lab(DATA_LAB_DIR, reset_live=bool(args.init))
+        print(json.dumps({k: v for k, v in res.items() if k != "ledger_summary"}, ensure_ascii=False, indent=2))
     print("\n" + format_data_lab_telegram_summary(DATA_LAB_DIR, compact=False))
 
 

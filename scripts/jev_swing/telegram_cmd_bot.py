@@ -84,7 +84,7 @@ COMMANDS_HELP = (
     "• /us — 🇺🇸 미국장 마감 아침 브리핑 (장세·거시0~100·매수·관심·테마)\n"
     "• /us_watch — 🌙 저녁 미국장 관심종목 집중 브리핑\n"
     "• /ops — 🧠 AI 오퍼레이션 (챔피언 vs 도전자 경쟁·복기·승격제안)\n"
-    "• /lab — 🧪 Data-Lab (병렬 모의 6계좌 · 전수 판정 원장 · 필터 성적표)\n"
+    "• /lab — 🧪 Data-Lab v2 (병렬 모의 12계좌 · 1달 실시간 검증실 · 판정 원장)\n"
     "• /surge — 🚀 흑자·실적개선 4대 급등초입 후보 & 대시세 꼭지점수(0~100)\n"
     "• /theme — 🔥 한·미 주도 테마 TOP 4 & 대장·후발주\n"
     "• /status — 📊 현재 한·미 장세 및 60일 OOS PAPER 계좌 현황\n"
@@ -1156,7 +1156,7 @@ def run_polling() -> None:
                 {"command": "us", "description": "미국장 마감 브리핑 (장세·거시0~100·매수·테마)"},
                 {"command": "us_watch", "description": "저녁 미국장 관심종목 집중 브리핑"},
                 {"command": "ops", "description": "AI 오퍼레이션 (챔피언 vs 도전자 경쟁·복기)"},
-                {"command": "lab", "description": "Data-Lab 대량 모의 6계좌 · 전수 판정 원장"},
+                {"command": "lab", "description": "Data-Lab v2 12계좌 1달 실시간 검증실"},
                 {"command": "surge", "description": "흑자·실적개선 4대 급등초입 후보 & 꼭지점수"},
                 {"command": "theme", "description": "한·미 주도 테마 TOP 4 및 대장·후발주"},
                 {"command": "status", "description": "한·미 장세 및 60일 OOS PAPER 계좌 현황"},

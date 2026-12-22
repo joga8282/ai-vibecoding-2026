@@ -2169,6 +2169,7 @@ class TestJevSwingStudy(unittest.TestCase):
             LAB_SPECS,
             format_data_lab_telegram_summary,
             grade_ledger_outcomes,
+            run_causal_warmup_baseline,
             run_data_lab,
         )
         from telegram_cmd_bot import handle_authorized_command
@@ -2180,6 +2181,18 @@ class TestJevSwingStudy(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             lab_dir = Path(td) / "data-lab"
+            self.assertEqual(len(LAB_SPECS), 12)
+            wres = run_causal_warmup_baseline(
+                lab_dir=lab_dir,
+                warmup_days=20,
+                markets=("KR", "US"),
+                panels_override={"KR": (p_kr, meta_kr), "US": (p_us, meta_us)},
+                use_ai_boosters=False,
+                write_report=False,
+            )
+            self.assertTrue(wres["ok"])
+            self.assertTrue((lab_dir / "warmup_baseline.json").exists())
+
             res1 = run_data_lab(
                 lab_dir=lab_dir,
                 markets=("KR", "US"),
@@ -2218,11 +2231,11 @@ class TestJevSwingStudy(unittest.TestCase):
 
             # Telegram summary formatting & /lab command routing check
             txt = format_data_lab_telegram_summary(lab_dir, compact=False)
-            self.assertIn("JEV Data-Lab", txt)
-            self.assertIn("LAB_KR_WIDE_SWING", txt)
-            self.assertIn("LAB_US_R4_CHANNEL", txt)
+            self.assertIn("JEV Data-Lab v2", txt)
+            self.assertIn("LAB_KR_PULLBACK_DIP", txt)
+            self.assertIn("LAB_US_SHORT_SWING", txt)
             compact_txt = format_data_lab_telegram_summary(lab_dir, compact=True)
-            self.assertIn("Data-Lab(6계좌)", compact_txt)
+            self.assertIn("Data-Lab(12계좌·1달목표)", compact_txt)
             rep = handle_authorized_command(12345, "private", "/lab", allowed_chat_id=12345)
             self.assertIsNotNone(rep)
             self.assertIn("Data-Lab", rep)

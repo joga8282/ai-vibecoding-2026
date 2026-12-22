@@ -1,5 +1,21 @@
 # 개발 진행 기록
 
+### 2026-12-22 15:38 KST — `Data-Lab v2` 표본 대폭 확대(12병렬 모의계좌 · 전종목 827개 · 1개월 실시간 목표 & 250일 무누수 기준선) 완료
+
+- 시작 `2026-12-22 15:34:03 KST` / 예상 3~5분.
+- **완료한 기능·변경 파일:**
+  - `scripts/jev_swing/data_lab.py`: 6계좌 → **12병렬 모의계좌**(한국 6 + 미국 6, 8~10슬롯, `ALL543/284_MOM` 10일·`PULLBACK_DIP` 12일·`SHORT_SWING` 6일 고속회전 추가) 확장 및 **250일 1년 기준선(`warmup_baseline.json`/`warmup_ledger.jsonl`)과 `live_forward` 실시간 1개월 추적(`lab_state.json`/`decision_ledger.jsonl`) 완전 파일 분리**.
+  - `docs/reports/2026-12-22-jev-data-lab/report.md` (신규): 12계좌 1년 성적표 + 필터별 5·10·20일/MAE/MFE 사후 성적표 자동 리포트 생성.
+  - `scripts/jev_swing/telegram_cmd_bot.py`: `/lab` 12계좌·1달 실시간 진척도(`0/20거래일 · 0/200건 · 150/3,000건`) 표시 업데이트.
+  - `scripts/jev_swing/test_swing_study.py`, `docs/jev-handoff.md`, `docs/integrated-development.md`, `progress.md` 갱신.
+- **검증 결과 (`data_lab.py --warmup-baseline 250 --init`, 19초 · PAPER 전용):**
+  - 1년(250거래일) 무누수 기준선: **총 청산 `3,472건`(월평균 `291.7건`) · 전수 판정 원장 `28,968건`(`28,465건` 채점 완료)**.
+  - 상위 계좌: `LAB_KR_R4_CHANNEL +36.8%`(샤프 `1.34`, `228건`), `LAB_KR_PULLBACK_DIP +20.9%`(MDD `-12.1%`, `292건`), `LAB_KR_WIDE_SWING +20.6%`(`168건`), `LAB_US_R4_CHANNEL +19.1%`(샤프 `1.05`, PF `1.35`, `150건`), `LAB_US_SURGE_4ENG +16.8%`(MDD `-11.3%`).
+  - 필터 검증: 한국 `BLOCKED_REGIME(898건)` 10일 `-4.36%`(승률 `32.7%`) · `BLOCKED_KRX_WARN(1,636건)` `+0.36%`(MAE `-15.2%`) vs `ENTERED_LAB(1,307건)` `+2.79%`(승률 `52.1%`); 미국 `BLOCKED_AI(1,000건)` `-0.48%`(승률 `43.5%`).
+  - 단위 테스트 **40/40 통과 (`1.538s`)** 및 `docs/reports/2026-12-22-jev-data-lab/report.md` 생성 확인.
+- **다음 작업:**
+  - P1: 운영 PC(Windows) `git pull` 반영 후 오늘부터 **1개월(20거래일) 실시간 전진(`live_forward`) 200건+ 청산 · 3,000건+ 판정원장** 자동 누적 및 `/lab` 실시간 진척 확인.
+
 ### 2026-12-22 14:52 KST — 한국 `K5_OR`·미국 `R4` 도전자 패치 + 대량 모의 관측실 `Data-Lab`(6계좌) & `Decision Ledger` 구축·연동 완료
 
 - 시작 `2026-12-22 14:46:23 KST` / 예상 5~8분.
