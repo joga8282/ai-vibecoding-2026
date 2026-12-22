@@ -2023,6 +2023,19 @@ class TestJevSwingStudy(unittest.TestCase):
         ts2 = compute_causal_top_exhaustion_score(p2, ep2, fp_dummy)
         np.testing.assert_allclose(ts1["top_score"][: t0 + 1], ts2["top_score"][: t0 + 1], equal_nan=True)
 
+        # KRX Investment-Warning vertical spike (15d +110%) MUST flag krx_warning_risk=True & bump stretch score
+        p_spike = _make_synthetic_panel(market="KR", n_days=120, n_syms=2, seed=99)
+        p_spike.close[:, :] = 3000.0
+        p_spike.high[:, :] = 3050.0
+        p_spike.low[:, :] = 2950.0
+        p_spike.close[100:, 0] = 6200.0  # +106.7% vertical surge inside 15d!
+        p_spike.high[100:, 0] = 6300.0
+        ep_s = {k: np.zeros((120, 2)) for k in ("has_data", "strict_profitable", "profit_yoy", "rev_yoy", "improving", "accelerating", "slowing")}
+        ts_s = compute_causal_top_exhaustion_score(p_spike, ep_s, {"pbr": np.full((120, 2), 1.5)})
+        self.assertTrue(bool(ts_s["krx_warning_risk"][105, 0]))
+        self.assertFalse(bool(ts_s["krx_warning_risk"][105, 1]))
+        self.assertGreaterEqual(float(ts_s["p_stretch"][105, 0]), 25.0)
+
     def test_telegram_briefing_includes_surge_radar_and_top_score(self):
         import json
         import tempfile

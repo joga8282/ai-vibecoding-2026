@@ -260,10 +260,28 @@ def compute_causal_top_exhaustion_score(
     vol_21 = _rolling_mean(V, 21)
     vol_126 = _rolling_mean(V, 126)
 
-    # 1) Parabolic Stretch (0~25p)
+    # 1) Parabolic Stretch (0~25p): MA120 stretch OR short-term 15d/21d vertical spike (KRX 투자경고 zone!)
     stretch = C / np.where(ma120 > 0, ma120, np.nan) - 1.0
-    p_stretch = np.where(stretch >= 0.90, 25.0, np.where(stretch >= 0.60, 17.0, np.where(stretch >= 0.35, 9.0, 0.0)))
-    p_stretch = np.where(np.isfinite(stretch), p_stretch, 0.0)
+    ret_5d = np.full((T, N), np.nan)
+    ret_15d = np.full((T, N), np.nan)
+    ret_21d = np.full((T, N), np.nan)
+    ret_5d[5:] = C[5:] / np.where(C[:-5] > 0, C[:-5], np.nan) - 1.0
+    ret_15d[15:] = C[15:] / np.where(C[:-15] > 0, C[:-15], np.nan) - 1.0
+    ret_21d[21:] = C[21:] / np.where(C[:-21] > 0, C[:-21], np.nan) - 1.0
+    high_15 = _rolling_max(H, 15)
+    low_15 = _rolling_min(L, 15)
+    spike_15_hl = high_15 / np.where(low_15 > 0, low_15, np.nan) - 1.0
+
+    # KRX Investment Warning (투자경고) quantitative proxy: 5d>=+50% OR 15d close>=+70% OR 15d H/L>=+95%
+    krx_warning_risk = (
+        (np.isfinite(ret_5d) & (ret_5d >= 0.50))
+        | (np.isfinite(ret_15d) & (ret_15d >= 0.70))
+        | (np.isfinite(spike_15_hl) & (spike_15_hl >= 0.95))
+    )
+    p_stretch_ma = np.where(stretch >= 0.90, 25.0, np.where(stretch >= 0.60, 17.0, np.where(stretch >= 0.35, 9.0, 0.0)))
+    p_stretch_ma = np.where(np.isfinite(stretch), p_stretch_ma, 0.0)
+    p_stretch_short = np.where(krx_warning_risk, 25.0, np.where(np.isfinite(ret_21d) & (ret_21d >= 0.45), 17.0, 0.0))
+    p_stretch = np.maximum(p_stretch_ma, p_stretch_short)
 
     # 2) Climax Volume + Upper-Wick Distribution (0~25p)
     vol_ratio = vol_21 / np.where(vol_126 > 0, vol_126, np.nan)
@@ -305,6 +323,9 @@ def compute_causal_top_exhaustion_score(
         "wick_drop_21": wick_drop,
         "vol_ratio_126": vol_ratio,
         "mult_from_2y_low": mult_from_2y_low,
+        "krx_warning_risk": krx_warning_risk,
+        "ret_15d": ret_15d,
+        "ret_21d": ret_21d,
     }
 
 
@@ -815,6 +836,14 @@ def scan_earnings_improving_candidates(
         # STRICT: Zero loss-makers + active earnings/revenue improvement!
         if earn_panel["improving"][t_last, si] < 0.5:
             continue
+        # STRICT ANTI-CHASE / KRX INVESTMENT-WARNING GUARD:
+        # Block stocks in KRX 투자경고 vertical-spike zone (5d>=+50%, 15d>=+70%, 15d H/L>=+95%)
+        # OR already up > +35% over the past 21 trading days (no longer "early stage"!)
+        if bool(top_ctx.get("krx_warning_risk", np.zeros((T, N), dtype=bool))[t_last, si]):
+            continue
+        r21_now = float(top_ctx.get("ret_21d", np.full((T, N), np.nan))[t_last, si])
+        if np.isfinite(r21_now) and r21_now > 0.35:
+            continue
         sec_sc = float(sctx["sym_sector_score"][t_last, si])
         if sec_sc < 48.0:
             continue
@@ -830,6 +859,10 @@ def scan_earnings_improving_candidates(
             continue
         sym = panel.symbols[si]
         cl = float(panel.close[t_last, si])
+        sig_cl = float(panel.close[hit_t, si])
+        # Block stale signals that already surged > +15% AFTER the signal fired
+        if sig_cl > 0 and (cl / sig_cl - 1.0) > 0.15:
+            continue
         ref_lo = float(eng["m0_low"][hit_t, si]) if np.isfinite(eng["m0_low"][hit_t, si]) else cl * 0.88
         sl_p = max(cl * 0.85, min(cl * 0.93, ref_lo * 0.97))
         py = float(earn_panel["profit_yoy"][t_last, si]) * 100.0 if np.isfinite(earn_panel["profit_yoy"][t_last, si]) else None
