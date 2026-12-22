@@ -253,21 +253,51 @@ def get_latest_four_index_snapshots(path: Path = INDICES_JSON) -> Dict[str, dict
 
 
 def format_index_channel_telegram_lines(market: str, path: Path = INDICES_JSON) -> List[str]:
-    """Format concise Telegram lines showing KOSPI+KOSDAQ (KR) or S&P500+NASDAQ (US) support/resistance status."""
-    snaps = get_latest_four_index_snapshots(path)
+    """Format concise Telegram lines showing 5-state Reversal-Aware Support/Resistance status for KR or US."""
+    raw = load_indices_daily(path)
     keys = ("KOSPI", "KOSDAQ") if market == "KR" else ("SP500", "NASDAQ")
     labels = {"KOSPI": "코스피", "KOSDAQ": "코스닥", "SP500": "S&P500", "NASDAQ": "나스닥"}
+    st_ko = {
+        "UP_REVERSAL": "🚀상승반전돌파",
+        "DOWN_REVERSAL": "💥하락반전이탈",
+        "TRAPPED_RESISTANCE": "🔴저항막힘",
+        "HELD_SUPPORT": "🟢하단지지",
+        "MID": "🟡중단",
+    }
+    act_ko = {
+        ("BULL", "UP_REVERSAL"): "🚀 상승반전 돌파 → 추세 추종 매수 허용",
+        ("BEAR", "DOWN_REVERSAL"): "💥 하락반전 이탈 → 신규 매수 전면 금지",
+        ("BEAR", "TRAPPED_RESISTANCE"): "🚫 하락 추세 상단 저항 막힘 → 매수 절대 금지 · 반등 현금화",
+        ("SIDEWAYS", "TRAPPED_RESISTANCE"): "⚠️ 횡보 상단 저항 막힘 → 돌파 안착 전 추격 자제",
+        ("BULL", "TRAPPED_RESISTANCE"): "⚠️ 상승 상단 저항 근접 → 돌파 확인 후 진입",
+        ("BULL", "HELD_SUPPORT"): "🔥 상승 하단 지지 확인 → 적극 매수 구간",
+        ("SIDEWAYS", "HELD_SUPPORT"): "🔥 횡보 하단 지지 확인 → 적극 매수 구간",
+        ("BEAR", "HELD_SUPPORT"): "🛡️ 하락 하단 지지 → 보수 대기(소량 반등만)",
+    }
+    from reversal_channel_test import compute_reversal_channel_state
+
     lines: List[str] = []
     for k in keys:
-        s = snaps.get(k)
-        if not s:
+        info = raw.get(k)
+        if not info or not info.get("bars"):
             continue
+        bars = info["bars"]
+        ds = sorted(bars.keys())
+        cl = np.array([bars[d]["c"] for d in ds], dtype=float)
+        hi = np.array([bars[d]["h"] for d in ds], dtype=float)
+        lo = np.array([bars[d]["l"] for d in ds], dtype=float)
+        st = compute_reversal_channel_state(ds, cl, hi, lo)
+        t = len(ds) - 1
+        eff_r = st["regimes"][t]
+        s_code = st["states"][t]
+        p60 = float(st["pos60"][t])
+        lo60 = float(st["lo60"][t])
+        hi60 = float(st["hi60"][t])
+        action = act_ko.get((eff_r, s_code), f"{REGIME_KO[eff_r]} {st_ko[s_code]} 구간")
         lines.append(
-            f"• {labels[k]} ({s['date']} · {s['close']:,.1f}): **{s['regime_ko']} × {s['zone_ko']}({s['pos60_pct']:.0f}%)**"
-            if False
-            else f"• {labels[k]} ({s['date']} · {s['close']:,.1f}): {s['regime_ko']} × {s['zone_ko']}({s['pos60_pct']:.0f}%) [지지 {s['lo60']:,.0f}↔저항 {s['hi60']:,.0f}]"
+            f"• {labels[k]} ({ds[t]} · {cl[t]:,.1f}): {REGIME_KO[eff_r]} × {st_ko[s_code]}({p60:.0f}%) [지지 {lo60:,.0f}↔저항 {hi60:,.0f}]"
         )
-        lines.append(f"  → 판정: {s['action']} (지수 게이트 {int(round(s['gate_mult'] * 100))}%)")
+        lines.append(f"  → {action}")
     return lines
 
 

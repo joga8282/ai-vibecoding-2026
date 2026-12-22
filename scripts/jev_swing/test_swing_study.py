@@ -2111,6 +2111,57 @@ class TestJevSwingStudy(unittest.TestCase):
         self.assertEqual(st1["regimes"][: t0 + 1], st2["regimes"][: t0 + 1])
         self.assertEqual(st1["zones"][: t0 + 1], st2["zones"][: t0 + 1])
 
+    def test_reversal_channel_state_zero_lookahead_and_5state_telegram(self):
+        import json
+        import tempfile
+        from index_channel_gate import format_index_channel_telegram_lines
+        from reversal_channel_test import compute_reversal_channel_state
+
+        n = 160
+        ds = [f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}" for i in range(n)]
+        rng = np.random.default_rng(77)
+        c1 = 100.0 * np.exp(np.cumsum(rng.normal(0.0, 0.008, size=n)))
+        c2 = c1.copy()
+        t0 = 125
+        c2[t0 + 1 :] *= 1.80
+        r1 = compute_reversal_channel_state(ds, c1, c1 * 1.01, c1 * 0.99)
+        r2 = compute_reversal_channel_state(ds, c2, c2 * 1.01, c2 * 0.99)
+        np.testing.assert_allclose(r1["pos60"][: t0 + 1], r2["pos60"][: t0 + 1], equal_nan=True)
+        np.testing.assert_allclose(r1["mults_strict"][: t0 + 1], r2["mults_strict"][: t0 + 1], equal_nan=True)
+        np.testing.assert_allclose(r1["mults_overlay"][: t0 + 1], r2["mults_overlay"][: t0 + 1], equal_nan=True)
+        self.assertEqual(r1["regimes"][: t0 + 1], r2["regimes"][: t0 + 1])
+        self.assertEqual(r1["states"][: t0 + 1], r2["states"][: t0 + 1])
+
+        # Synthetic flat channel followed by sharp UP_REVERSAL breakout vs DOWN_REVERSAL breakdown
+        c_up = np.full(140, 100.0) + np.sin(np.arange(140) * 0.4) * 1.5
+        c_up[-1] = 112.0
+        st_up = compute_reversal_channel_state(ds[:140], c_up, c_up * 1.005, c_up * 0.995)
+        self.assertEqual(st_up["states"][-1], "UP_REVERSAL")
+        self.assertEqual(st_up["regimes"][-1], "BULL")
+        self.assertAlmostEqual(float(st_up["mults_strict"][-1]), 1.00)
+        self.assertAlmostEqual(float(st_up["mults_overlay"][-1]), 1.10)
+
+        c_dn = np.full(140, 100.0) + np.sin(np.arange(140) * 0.4) * 1.5
+        c_dn[-1] = 88.0
+        st_dn = compute_reversal_channel_state(ds[:140], c_dn, c_dn * 1.005, c_dn * 0.995)
+        self.assertEqual(st_dn["states"][-1], "DOWN_REVERSAL")
+        self.assertEqual(st_dn["regimes"][-1], "BEAR")
+        self.assertAlmostEqual(float(st_dn["mults_strict"][-1]), 0.00)
+        self.assertAlmostEqual(float(st_dn["mults_overlay"][-1]), 0.00)
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "indices_daily.json"
+            bars_up = {ds[i]: {"c": float(c_up[i]), "h": float(c_up[i] * 1.005), "l": float(c_up[i] * 0.995)} for i in range(140)}
+            bars_dn = {ds[i]: {"c": float(c_dn[i]), "h": float(c_dn[i] * 1.005), "l": float(c_dn[i] * 0.995)} for i in range(140)}
+            p.write_text(
+                json.dumps({"indices": {"SP500": {"bars": bars_up}, "NASDAQ": {"bars": bars_dn}}}),
+                encoding="utf-8",
+            )
+            lines = format_index_channel_telegram_lines("US", path=p)
+            joined = "\n".join(lines)
+            self.assertIn("🚀상승반전돌파", joined)
+            self.assertIn("💥하락반전이탈", joined)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,21 @@
 # 개발 진행 기록
 
+### 2026-12-22 14:23 KST — 4대 지수 5상태 추세반전(상승반전 돌파·하락반전 이탈) 백테스트 및 텔레그램 경보 업그레이드 완료
+
+- 시작 `2026-12-22 14:15 KST` / 완료 검증 진행.
+- **완료한 기능·변경 파일:**
+  - `scripts/jev_swing/reversal_channel_test.py` (신규): 무누수 5상태 추세채널 판별기 `compute_reversal_channel_state()`(`UP_REVERSAL` / `DOWN_REVERSAL` / `TRAPPED_RESISTANCE` / `HELD_SUPPORT` / `MID`) 구현 및 6년 10일 기대수익 실증 + 4.5년 불리체결 1.5x 포트폴리오 백테스트 수행.
+  - `scripts/jev_swing/index_channel_gate.py`: `format_index_channel_telegram_lines()`를 5상태 판별기 기반으로 업그레이드(`🚀상승반전돌파` / `💥하락반전이탈` / `🔴저항막힘` / `🟢하단지지` / `🟡중단`).
+  - `scripts/jev_swing/test_swing_study.py`: `test_reversal_channel_state_zero_lookahead_and_5state_telegram` 단위 테스트 추가.
+  - `docs/jev-handoff.md`, `docs/integrated-development.md`, `decisions.md`, `progress.md` 기록 갱신.
+- **검증 결과 (오프라인 백테스트 · PAPER 전용):**
+  - 🇺🇸 미국 `R4_M1+순수추세반전`: `M1` 불리 1.5x `+75.1% → +88.7%`(샤프 `1.04`, MDD `-13.4%`, 승률 `63.2%`), **`M6(SPY 50%+M1 50%) + R4` 불리 1.5x `+91.1%`(SPY `+90.8%` 초과), 샤프 `1.28`, MDD `-10.8%`**.
+  - 🇰🇷 한국 `G0_기존_M1_단독` 총수익 1위 유지(`+272.9%`, MDD `-15.3%`), `R2_5상태_양지수오버레이` 최저 MDD `-13.2%`(`+205.4%`).
+  - 실시간(`2026-12-22`) 4대 지수: 코스피(`90.0%`)·코스닥(`95.0%`) = `하락장 × 🔴저항막힘`, S&P500(`108.2%`)·나스닥(`145.5%`) = `상승장 × 🚀상승반전돌파`.
+  - 단위 테스트 **39/39 통과 (`1.196s`)** 및 실시간 5상태 텔레그램 출력(`코스피·코스닥 🔴저항막힘` / `S&P500·나스닥 🚀상승반전돌파`) 확인.
+- **다음 작업:**
+  - P1: 사용자 원할 시 업그레이드된 5상태 4대 지수 헤더 + 투자경고 차단 급등초입 레이더 텔레그램 테스트 발송 및 미국 도전자(`CHAL_US`)에 `R4` 순수추세반전 게이트 적용 여부 결정.
+
 ### 2026-12-21 20:09 KST — GitHub 연동 및 Windows ↔ Mac 동기화 세팅 방법 점검·안내
 
 - 시작 `2026-12-21 20:08:13 KST` / 예상 1~2분.
