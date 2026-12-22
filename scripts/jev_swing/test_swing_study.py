@@ -1925,6 +1925,160 @@ class TestJevSwingStudy(unittest.TestCase):
             self.assertIn("보수 차단", msg)
             self.assertIn("추격 차단", msg)
 
+    def test_sector_surge_outlook_and_engines_zero_lookahead(self):
+        from sector_surge_study import (
+            build_four_surge_engines,
+            compute_causal_sector_outlook,
+            run_surge_portfolio_backtest,
+        )
+
+        p1 = _make_synthetic_panel(market="KR", n_days=340, n_syms=6, seed=77)
+        p2 = _make_synthetic_panel(market="KR", n_days=340, n_syms=6, seed=77)
+        t0 = 280
+        # Mutate all prices & volumes strictly AFTER t0
+        p2.open[t0 + 1 :, :] *= 1.85
+        p2.high[t0 + 1 :, :] *= 2.10
+        p2.low[t0 + 1 :, :] *= 0.65
+        p2.close[t0 + 1 :, :] *= 1.95
+        p2.volume[t0 + 1 :, :] *= 4.50
+        p2.bench_close[t0 + 1 :] *= 0.55
+
+        smap = {s: ("SEC_A" if i < 3 else "SEC_B") for i, s in enumerate(p1.symbols)}
+        T, N = p1.close.shape
+        fp1 = {
+            "has_fund": np.ones((T, N)),
+            "op_growth": np.full((T, N), 0.25),
+            "roe": np.full((T, N), 0.15),
+            "op_profitable": np.ones((T, N)),
+            "turnaround": np.zeros((T, N)),
+        }
+        fp2 = {k: v.copy() for k, v in fp1.items()}
+        fp2["op_growth"][t0 + 1 :, :] = -0.90
+        fp2["op_profitable"][t0 + 1 :, :] = 0.0
+
+        sc1 = compute_causal_sector_outlook(p1, smap, fp1)
+        sc2 = compute_causal_sector_outlook(p2, smap, fp2)
+        np.testing.assert_allclose(sc1["outlook_score"][: t0 + 1], sc2["outlook_score"][: t0 + 1], equal_nan=True)
+        np.testing.assert_allclose(sc1["sym_sector_score"][: t0 + 1], sc2["sym_sector_score"][: t0 + 1], equal_nan=True)
+
+        e1 = build_four_surge_engines(p1, sc1, fp1)
+        e2 = build_four_surge_engines(p2, sc2, fp2)
+        for ek in ("E1", "E2", "E3", "E4", "fund_ok"):
+            np.testing.assert_array_equal(e1[ek][: t0 + 1], e2[ek][: t0 + 1])
+
+        # Portfolio backtest sanity on synthetic panel
+        bt = run_surge_portfolio_backtest(p1, smap, sc1, e1, p1.dates[260], p1.dates[330])
+        self.assertIn("total_return_pct", bt)
+        self.assertIn("baggers_50pct", bt)
+
+    def test_earnings_improvement_and_top_score_zero_lookahead(self):
+        from earnings_surge_top_study import (
+            build_causal_earnings_improvement_panel,
+            compute_causal_top_exhaustion_score,
+        )
+
+        p1 = _make_synthetic_panel(market="KR", n_days=320, n_syms=3, seed=88)
+        p2 = _make_synthetic_panel(market="KR", n_days=320, n_syms=3, seed=88)
+        t0 = 260
+        p2.open[t0 + 1 :, :] *= 1.9
+        p2.high[t0 + 1 :, :] *= 2.2
+        p2.low[t0 + 1 :, :] *= 0.6
+        p2.close[t0 + 1 :, :] *= 2.0
+        p2.volume[t0 + 1 :, :] *= 5.0
+
+        d_early = p1.dates[50]
+        d_mid = p1.dates[180]
+        d_future = p1.dates[t0 + 10]
+        raw_f = {
+            p1.symbols[0]: {  # Improving profitable company
+                "dart_records": [
+                    {"effective_date": d_early, "year": 2024, "reprt_code": "11014", "revenue": 100.0, "net_income": 10.0, "equity": 200.0},
+                    {"effective_date": d_mid, "year": 2025, "reprt_code": "11014", "revenue": 140.0, "net_income": 18.0, "equity": 230.0},
+                    {"effective_date": d_future, "year": 2026, "reprt_code": "11014", "revenue": 50.0, "net_income": -50.0, "equity": 150.0},
+                ]
+            },
+            p1.symbols[1]: {  # Loss-making company -> MUST be excluded!
+                "dart_records": [
+                    {"effective_date": d_early, "year": 2024, "reprt_code": "11014", "revenue": 100.0, "net_income": -20.0, "equity": 100.0},
+                    {"effective_date": d_mid, "year": 2025, "reprt_code": "11014", "revenue": 120.0, "net_income": -5.0, "equity": 95.0},
+                ]
+            },
+            p1.symbols[2]: {"dart_records": []},
+        }
+        ep1 = build_causal_earnings_improvement_panel(p1, raw_f)
+        ep2 = build_causal_earnings_improvement_panel(p2, raw_f)
+        # Future loss filing at d_future must NOT be visible at t0!
+        self.assertEqual(ep1["strict_profitable"][t0, 0], 1.0)
+        self.assertEqual(ep1["improving"][t0, 0], 1.0)
+        self.assertAlmostEqual(ep1["profit_yoy"][t0, 0], 0.80, places=5)
+        # Loss-maker SYM1 must be strictly excluded even if revenue grew
+        self.assertEqual(ep1["strict_profitable"][t0, 1], 0.0)
+        self.assertEqual(ep1["improving"][t0, 1], 0.0)
+        # Future filing becomes visible strictly on/after d_future
+        self.assertEqual(ep1["strict_profitable"][t0 + 10, 0], 0.0)
+
+        T, N = p1.close.shape
+        fp_dummy = {"pbr": np.full((T, N), 1.5)}
+        ts1 = compute_causal_top_exhaustion_score(p1, ep1, fp_dummy)
+        ts2 = compute_causal_top_exhaustion_score(p2, ep2, fp_dummy)
+        np.testing.assert_allclose(ts1["top_score"][: t0 + 1], ts2["top_score"][: t0 + 1], equal_nan=True)
+
+    def test_telegram_briefing_includes_surge_radar_and_top_score(self):
+        import json
+        import tempfile
+        from telegram_cmd_bot import format_market_brief, format_surge_reply
+
+        with tempfile.TemporaryDirectory() as td:
+            sp = Path(td) / "earnings_top_study.json"
+            sp.write_text(
+                json.dumps({
+                    "as_of_date": "2026-12-18",
+                    "markets": {
+                        "KR": {
+                            "candidates": [
+                                {
+                                    "name": "한국전자인증", "symbol": "041460", "sector": "사이버보안·AI SW",
+                                    "sector_score": 84.3, "engines": "E1", "close": 5460.0, "stop_loss": 4641.0,
+                                    "profit_yoy_pct": 40.5, "rev_yoy_pct": 17.7, "top_score": 27.0,
+                                }
+                            ]
+                        },
+                        "US": {"candidates": []},
+                    },
+                    "benchmark_top_status": [
+                        {"market": "KR", "name": "지니언스", "symbol": "263860", "top_score": 54.0, "dd_52w_pct": -16.5}
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            fake_state = {
+                "market_status": {
+                    "KR": {
+                        "as_of_date": "2026-12-18", "regime_label": "횡보·전환장 (SIDEWAYS)",
+                        "size_pct": 50, "bench_close": 5150.0, "breadth_ma20_pct": 70.0,
+                        "bench_vs_ma20_pct": 1.2, "bench_vs_ma60_pct": 2.4, "reason": "테스트 장세",
+                        "oos_days": 0, "oos_target": 60,
+                    }
+                },
+                "books": {
+                    "KR_M2_챔피언_바닥V2_집중3슬롯": {
+                        "book_name": "KR_M2_챔피언_바닥V2_집중3슬롯", "market": "KR",
+                        "policy": {"max_positions": 3}, "equity_history": [], "pending_buys": [],
+                    }
+                },
+            }
+            msg = format_market_brief(
+                fake_state, "KR", slot="kr_close",
+                macro_path=None, theme_json_path=Path(td) / "no.json",
+                ops_state_path=Path(td) / "no_ops.json", surge_json_path=sp,
+            )
+            self.assertIn("흑자·실적개선 급등초입 레이더", msg)
+            self.assertIn("한국전자인증", msg)
+            self.assertIn("지니언스", msg)
+            self.assertIn("꼭지 54점", msg)
+            s_rep = format_surge_reply(sp)
+            self.assertIn("한국전자인증", s_rep)
+
 
 if __name__ == "__main__":
     unittest.main()

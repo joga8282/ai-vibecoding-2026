@@ -58,6 +58,7 @@ THEME_JSON = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "20261220-the
 MACRO_JSON = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "macro-v3" / "macro_daily.json"
 OIL_JSON = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "macro-v3" / "oil_wti_daily.json"
 OPS_STATE_JSON = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "ai-ops" / "ops_state.json"
+EARNINGS_TOP_JSON = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "20261222-earnings-top-v1" / "earnings_top_study.json"
 
 BRIEFING_SLOTS = ("us_morning", "kr_pre", "kr_closebet", "kr_close", "us_evening")
 SLOT_MARKET: Dict[str, str] = {
@@ -83,6 +84,7 @@ COMMANDS_HELP = (
     "• /us — 🇺🇸 미국장 마감 아침 브리핑 (장세·거시0~100·매수·관심·테마)\n"
     "• /us_watch — 🌙 저녁 미국장 관심종목 집중 브리핑\n"
     "• /ops — 🧠 AI 오퍼레이션 (챔피언 vs 도전자 경쟁·복기·승격제안)\n"
+    "• /surge — 🚀 흑자·실적개선 4대 급등초입 후보 & 대시세 꼭지점수(0~100)\n"
     "• /theme — 🔥 한·미 주도 테마 TOP 4 & 대장·후발주\n"
     "• /status — 📊 현재 한·미 장세 및 60일 OOS PAPER 계좌 현황\n"
     "• /plan — 🧭 다음 진입 예정 종목 & 손절가\n"
@@ -324,6 +326,69 @@ def load_market_theme_lines(
         ld_s = f"{ld_name}({ld_ret:+.0f}%)" if isinstance(ld_ret, (int, float)) else ld_name
         out.append(f"{idx}. {t.get('theme', '—')} (열기 {float(t.get('heat_score', 0.0)):.0f}{ret_s}) · 대장 {ld_s} / 후발 {lgs}")
     return as_of or None, out
+
+
+def load_surge_radar_lines(
+    market: str,
+    surge_json_path: Optional[Path] = EARNINGS_TOP_JSON,
+    top_n: int = 5,
+) -> Tuple[str, List[str]]:
+    """Load strictly profitable + earnings-improving 4-engine early-surge candidates & top-exhaustion scores."""
+    if not surge_json_path or not surge_json_path.exists():
+        return "", []
+    try:
+        doc = json.loads(surge_json_path.read_text(encoding="utf-8"))
+    except Exception:
+        return "", []
+
+    as_of = str(doc.get("as_of_date") or "")
+    mkt_obj = (doc.get("markets") or {}).get(market) or {}
+    cands = mkt_obj.get("candidates") or []
+    bench = [b for b in (doc.get("benchmark_top_status") or []) if b.get("market") == market]
+
+    out: List[str] = []
+    if cands:
+        for c in cands[:top_n]:
+            px_s = _fmt_price(float(c["close"]), market)
+            sl_s = _fmt_price(float(c["stop_loss"]), market)
+            py = c.get("profit_yoy_pct")
+            ry = c.get("rev_yoy_pct")
+            earn_bits: List[str] = []
+            if py is not None:
+                earn_bits.append(f"이익{py:+.0f}%")
+            if ry is not None:
+                earn_bits.append(f"매출{ry:+.0f}%")
+            earn_str = "/".join(earn_bits) if earn_bits else "흑자개선"
+            ts = float(c.get("top_score", 0.0))
+            t_icon = "🔴" if ts >= 65 else ("🟡" if ts >= 40 else "🟢")
+            out.append(
+                f"• {_fmt_stock_label(c['name'], c['symbol'])} {px_s} [{c['engines']} · {c['sector']}({c['sector_score']:.0f}점)]"
+            )
+            out.append(f"  → 실적 {earn_str} · 손절 {sl_s} · 꼭지 {t_icon}{ts:.0f}점")
+    if bench:
+        out.append("  [주요 급등주 꼭지·파동 진단]")
+        for b in bench[:5]:
+            ts = float(b.get("top_score", 0.0))
+            dd = float(b.get("dd_52w_pct", 0.0))
+            t_icon = "🔵조정바닥" if dd <= -35 else ("🔴종료경고" if ts >= 65 else ("🟡절반익절" if ts >= 40 else "🟢파동여력"))
+            out.append(f"  - {b['name']}({b['symbol']}): 꼭지 {ts:.0f}점 ({t_icon} · 52주 {dd:+.0f}%)")
+    return as_of, out
+
+
+def format_surge_reply(surge_json_path: Optional[Path] = EARNINGS_TOP_JSON) -> str:
+    """Format standalone /surge reply covering both KR & US earnings-improving surge radar."""
+    parts = ["🚀 [흑자·실적개선 4대 급등초입 레이더 & 꼭지점수(0~100)]"]
+    for mkt, lbl in (("KR", "🇰🇷 한국"), ("US", "🇺🇸 미국")):
+        as_of, slines = load_surge_radar_lines(mkt, surge_json_path=surge_json_path, top_n=5)
+        if slines:
+            parts.append("")
+            parts.append(f"{lbl} ({as_of})")
+            parts.extend(slines)
+    if len(parts) == 1:
+        return "급등초입 레이더 데이터가 아직 생성되지 않았습니다."
+    parts.append("")
+    parts.append("※ 꼭지점수 기준: 🟢<40 한파동여력 / 🟡40~64 절반익절경계 / 🔴65+ 종료경고 (PAPER 전용)")
+    return "\n".join(parts)
 
 
 def format_status_reply(paper_state_path: Path = PAPER_STATE) -> str:
@@ -651,6 +716,7 @@ def format_market_brief(
     macro_path: Optional[Path] = MACRO_JSON,
     theme_json_path: Optional[Path] = THEME_JSON,
     ops_state_path: Optional[Path] = OPS_STATE_JSON,
+    surge_json_path: Optional[Path] = EARNINGS_TOP_JSON,
     include_intraday_live: Optional[bool] = None,
     intraday_checker=None,
 ) -> str:
@@ -814,6 +880,15 @@ def format_market_brief(
         lines.append(f"🔥 [{mkt_lbl} 주도 테마 TOP {len(theme_lines)}{t_date}]")
         lines.extend(theme_lines)
 
+    # 7. 흑자·실적개선 4대 급등초입 후보 & 대시세 꼭지점수(0~100) 레이더
+    s_as_of, surge_lines = load_surge_radar_lines(market, surge_json_path=surge_json_path, top_n=4)
+    if surge_lines:
+        mkt_lbl = "한국" if market == "KR" else "미국"
+        s_date = f" ({s_as_of})" if s_as_of else ""
+        lines.append("")
+        lines.append(f"🚀 [{mkt_lbl} 흑자·실적개선 급등초입 레이더 & 꼭지점수{s_date}]")
+        lines.extend(surge_lines)
+
     lines.append("")
     lines.append("※ PAPER 관측·참고 브리핑이며 수익을 보장하지 않습니다 (실주문 잠금).")
     return "\n".join(lines)
@@ -936,6 +1011,8 @@ def handle_authorized_command(
         from ai_ops import format_ops_telegram_summary
 
         return format_ops_telegram_summary()
+    if cmd == "/surge":
+        return format_surge_reply()
     if cmd == "/buy":
         return format_buy_zone_reply("ALL", paper_state_path)
     if cmd == "/status":
