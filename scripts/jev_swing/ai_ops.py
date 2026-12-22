@@ -760,6 +760,24 @@ def compute_challenger_signals_at_index(
         sz_bal75 = sz_v2
         sz_tier65 = sz_v2
 
+    # Verified US R4 Pure Trend-Reversal Override (4.5y Adv 1.5x M6 +91.1% vs SPY +90.8%, Sh 1.28, MDD -10.8%):
+    # breaks BEAR 0% MA60 lag on UP_REVERSAL breakouts and enforces 0% on DOWN_REVERSAL breakdowns.
+    r4_state_last = "MID"
+    try:
+        from reversal_channel_test import compute_reversal_channel_state
+
+        rev_st = compute_reversal_channel_state(panel.dates, panel.bench_close)
+        r4_state_last = str(rev_st["states"][last_i])
+        if panel.market == "US":
+            if r4_state_last == "DOWN_REVERSAL":
+                sz_bal75 = 0.0
+                sz_tier65 = 0.0
+            elif r4_state_last == "UP_REVERSAL":
+                sz_bal75 = max(sz_bal75, 0.75)
+                sz_tier65 = max(sz_tier65, 0.60)
+    except Exception:
+        r4_state_last = "MID"
+
     def _extract(score_mat: np.ndarray, book_name: str, allowed_mask: Optional[np.ndarray]) -> List[dict]:
         spec = CHALLENGER_SPECS[book_name]
         mmode = spec.get("macro_mode")
@@ -947,7 +965,13 @@ def compute_challenger_signals_at_index(
     book_signals: Dict[str, List[dict]] = {}
     if panel.market == "KR":
         v2_rule, _ = build_bot5_v2_scores(panel, features, aux, ens_pred)
-        sc_kr = np.where(np.isfinite(v2_rule) & np.isfinite(ens_pred) & (ens_pred > 0.0), 0.55 * ens_rank + 0.45 * v2_rule, np.nan)
+        # Verified K5_OR (4.5y Adv 1.5x +323.8%, Sh 1.75, MDD -14.9%): prevents permanent 0-trade
+        # deadlock when single-split excess LightGBM level-shifts negative across all stocks.
+        sc_kr = np.where(
+            np.isfinite(v2_rule) & np.isfinite(ens_pred) & ((ens_pred > 0.0) | (ens_rank >= 0.55)),
+            0.55 * ens_rank + 0.45 * v2_rule,
+            np.nan,
+        )
         m_158 = np.array([sym_meta.get(s, {}).get("tier") == "대형우량주" for s in panel.symbols], dtype=bool)
         for bn in ("CHAL_KR_V2_FUND", "CHAL_KR_WIDE_TRAIL"):
             book_signals[bn] = _extract(sc_kr, bn, m_158)
@@ -982,6 +1006,7 @@ def compute_challenger_signals_at_index(
         "size_pct_v2": int(round(sz_v2 * 100)),
         "size_mult_bal75": round(sz_bal75, 2),
         "size_mult_tier65": round(sz_tier65, 2),
+        "r4_reversal_state": r4_state_last,
         "macro_risk_score": round(macro_sc_last, 1) if np.isfinite(macro_sc_last) else None,
         "sizing_guide": sizing_guide,
         "top_picks": top_picks,

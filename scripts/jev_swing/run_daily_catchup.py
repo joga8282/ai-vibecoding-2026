@@ -39,17 +39,28 @@ from telegram_cmd_bot import send_briefing_slot, send_buy_zone_notification  # n
 
 
 def _default_ai_ops_hook(paper_dir: Path, incoming_dir: Path) -> Optional[dict]:
-    """Run isolated Champion vs Challenger AI Ops cycle when initialized on production paper_dir."""
+    """Run isolated Champion vs Challenger AI Ops cycle + Data-Lab (6 books & Decision Ledger) on production paper_dir."""
+    if paper_dir != CHAMP_PAPER_DIR:
+        return None
+    out: Dict[str, object] = {}
     try:
         from ai_ops import AI_OPS_DIR, run_ai_ops_cycle
 
-        if paper_dir != CHAMP_PAPER_DIR:
-            return None
-        if not (AI_OPS_DIR / "ops_state.json").exists():
-            return None
-        return run_ai_ops_cycle(champion_dir=paper_dir, incoming_dir=incoming_dir, ops_dir=AI_OPS_DIR, auto_retrain=True)
+        if (AI_OPS_DIR / "ops_state.json").exists():
+            out["ai_ops"] = run_ai_ops_cycle(
+                champion_dir=paper_dir, incoming_dir=incoming_dir, ops_dir=AI_OPS_DIR, auto_retrain=True
+            )
     except Exception as err:
-        return {"ok": False, "error": f"{type(err).__name__}: {err}"}
+        out["ai_ops"] = {"ok": False, "error": f"{type(err).__name__}: {err}"}
+
+    try:
+        from data_lab import DATA_LAB_DIR, run_data_lab
+
+        out["data_lab"] = run_data_lab(lab_dir=DATA_LAB_DIR)
+    except Exception as err:
+        out["data_lab"] = {"ok": False, "error": f"{type(err).__name__}: {err}"}
+
+    return out or None
 
 KST = ZoneInfo("Asia/Seoul")
 ET = ZoneInfo("America/New_York")

@@ -2162,6 +2162,71 @@ class TestJevSwingStudy(unittest.TestCase):
             self.assertIn("🚀상승반전돌파", joined)
             self.assertIn("💥하락반전이탈", joined)
 
+    def test_data_lab_6books_decision_ledger_and_ai_ops_fixes(self):
+        import json
+        import tempfile
+        from data_lab import (
+            LAB_SPECS,
+            format_data_lab_telegram_summary,
+            grade_ledger_outcomes,
+            run_data_lab,
+        )
+        from telegram_cmd_bot import handle_authorized_command
+
+        p_kr = _make_synthetic_panel("KR", n_days=220, n_syms=12, seed=21)
+        p_us = _make_synthetic_panel("US", n_days=220, n_syms=12, seed=22)
+        meta_kr = {s: {"name": f"종목{i}", "tier": "대형우량주", "exchange": "KOSPI"} for i, s in enumerate(p_kr.symbols)}
+        meta_us = {s: {"name": s, "tier": "주도주", "exchange": "US"} for s in p_us.symbols}
+
+        with tempfile.TemporaryDirectory() as td:
+            lab_dir = Path(td) / "data-lab"
+            res1 = run_data_lab(
+                lab_dir=lab_dir,
+                markets=("KR", "US"),
+                warmup_days=15,
+                panels_override={"KR": (p_kr, meta_kr), "US": (p_us, meta_us)},
+                use_ai_boosters=False,
+            )
+            self.assertTrue(res1["ok"])
+            st = json.loads((lab_dir / "lab_state.json").read_text(encoding="utf-8"))
+            self.assertEqual(set(st["books"].keys()), set(LAB_SPECS.keys()))
+            self.assertEqual(res1["stepped_days"], {"KR": 15, "US": 15})
+
+            # Idempotency check: re-running on identical panels must step 0 days & add 0 duplicate rows
+            res2 = run_data_lab(
+                lab_dir=lab_dir,
+                markets=("KR", "US"),
+                warmup_days=0,
+                panels_override={"KR": (p_kr, meta_kr), "US": (p_us, meta_us)},
+                use_ai_boosters=False,
+            )
+            self.assertEqual(res2["stepped_days"], {"KR": 0, "US": 0})
+            self.assertEqual(res2["new_ledger_added"], 0)
+            self.assertEqual(res2["total_ledger_records"], res1["total_ledger_records"])
+
+            # Strict causal grading check: last bar cannot have graded_5d/10d/20d, while older bar can
+            test_rows = [
+                {"market": "KR", "date": p_kr.dates[-1], "symbol": p_kr.symbols[0], "ref_close": float(p_kr.close[-1, 0]), "graded_5d": False, "graded_10d": False, "graded_20d": False},
+                {"market": "KR", "date": p_kr.dates[-15], "symbol": p_kr.symbols[0], "ref_close": float(p_kr.close[-15, 0]), "graded_5d": False, "graded_10d": False, "graded_20d": False},
+            ]
+            grade_ledger_outcomes(test_rows, {"KR": p_kr})
+            self.assertFalse(test_rows[0]["graded_5d"])
+            self.assertFalse(test_rows[0]["graded_10d"])
+            self.assertTrue(test_rows[1]["graded_5d"])
+            self.assertTrue(test_rows[1]["graded_10d"])
+            self.assertFalse(test_rows[1]["graded_20d"])
+
+            # Telegram summary formatting & /lab command routing check
+            txt = format_data_lab_telegram_summary(lab_dir, compact=False)
+            self.assertIn("JEV Data-Lab", txt)
+            self.assertIn("LAB_KR_WIDE_SWING", txt)
+            self.assertIn("LAB_US_R4_CHANNEL", txt)
+            compact_txt = format_data_lab_telegram_summary(lab_dir, compact=True)
+            self.assertIn("Data-Lab(6계좌)", compact_txt)
+            rep = handle_authorized_command(12345, "private", "/lab", allowed_chat_id=12345)
+            self.assertIsNotNone(rep)
+            self.assertIn("Data-Lab", rep)
+
 
 if __name__ == "__main__":
     unittest.main()
