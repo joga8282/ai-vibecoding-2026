@@ -37,3 +37,7 @@
 ### 2026-12-22 `Data-Lab v2` 12병렬 모의계좌·827전종목 확장 및 1년(250일) 무누수 기준선 구축
 - `data_lab.py`를 12계좌(한국 6+미국 6 · 8~10슬롯 · 6~30일 회전) + `warmup_baseline`(250일 분리) vs `live_forward`(1개월 실시간 목표 `20일/200건/3,000행`) 구조로 업그레이드하고 `docs/reports/2026-12-22-jev-data-lab/report.md` 생성.
 - 250일 실측 **`3,472건` 청산(월 `291.7건`) · `28,968건` 전수 판정 원장(`28,465건` 채점)** 달성 (`LAB_KR_R4_CHANNEL +36.8%`, `LAB_KR_PULLBACK_DIP +20.9%`, `LAB_US_R4_CHANNEL +19.1%`). 단위 테스트 **40/40 통과**. PAPER 전용 유지.
+
+
+### 2026-12-22 텔레그램 3~4블록 짧은 카드 분리 및 한·미 장마감 일일 모의투자 결과 보고 연동
+- `telegram_cmd_bot.py`에 `format_market_brief_blocks`·`format_paper_close_report_card`·`/paper` 추가; `kr_close`(16:00 KST) 및 `us_morning`(07:30 KST) 마감 후 각 4개 짧은 카드로 자동 분할 전송(4/4 모의투자 마감 보고 포함). 단위 테스트 **41/41 통과**. PAPER 전용 유지.

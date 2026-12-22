@@ -84,6 +84,7 @@ COMMANDS_HELP = (
     "• /us — 🇺🇸 미국장 마감 아침 브리핑 (장세·거시0~100·매수·관심·테마)\n"
     "• /us_watch — 🌙 저녁 미국장 관심종목 집중 브리핑\n"
     "• /ops — 🧠 AI 오퍼레이션 (챔피언 vs 도전자 경쟁·복기·승격제안)\n"
+    "• /paper — 📊 한·미 모의투자 마감 결과 요약 카드 (챔피언·도전자·Data-Lab)\n"
     "• /lab — 🧪 Data-Lab v2 (병렬 모의 12계좌 · 1달 실시간 검증실 · 판정 원장)\n"
     "• /surge — 🚀 흑자·실적개선 4대 급등초입 후보 & 대시세 꼭지점수(0~100)\n"
     "• /theme — 🔥 한·미 주도 테마 TOP 4 & 대장·후발주\n"
@@ -977,13 +978,274 @@ def format_buy_zone_reply(market: str = "ALL", paper_state_path: Path = PAPER_ST
     return format_buy_zone_brief(st, market)
 
 
+def format_paper_close_report_card(
+    state: dict,
+    market: str,
+    block_label: str = "4/4",
+    ops_state_path: Path = OPS_STATE_JSON,
+    lab_dir: Optional[Path] = None,
+) -> str:
+    """Compact daily post-close PAPER trading result card for KR (16:00) or US (07:30)."""
+    flag = "🇰🇷" if market == "KR" else "🇺🇸"
+    mkt_ko = "한국장" if market == "KR" else "미국장"
+    ms = (state.get("market_status") or {}).get(market) or {}
+    as_of = str(ms.get("as_of_date") or "—")
+
+    # 1) Champion 60d OOS lead book
+    champ_b = _select_lead_book(state, market)
+    c_eq_h = champ_b.get("equity_history") or []
+    c_days = max(0, len(c_eq_h) - 1)
+    c_init = float(champ_b.get("initial_cash") or (c_eq_h[0]["equity"] if c_eq_h else 1.0))
+    c_cur = float(c_eq_h[-1]["equity"]) if c_eq_h else c_init
+    c_ret = ((c_cur / c_init) - 1.0) * 100.0 if c_init > 0 else 0.0
+    c_pos = len(champ_b.get("positions") or {})
+    c_closed = len(champ_b.get("closed_trades") or [])
+
+    lines = [
+        f"📊 [{block_label} 모의투자 마감 보고 · {mkt_ko}] ({as_of} · PAPER)",
+        f"• 본진 챔피언: {c_days}/60일 · 수익 {c_ret:+.2f}% · 보유 {c_pos} · 청산 {c_closed}건",
+    ]
+
+    # 2) AI Ops Challenger books for this market (if initialized)
+    if ops_state_path and ops_state_path.exists():
+        try:
+            ops_st = json.loads(ops_state_path.read_text(encoding="utf-8"))
+            chals = [b for b in (ops_st.get("challengers") or {}).values() if b.get("market") == market]
+            if chals:
+                lead_ch = chals[0]
+                ch_h = lead_ch.get("equity_history") or []
+                ch_days = max(0, len(ch_h) - 1)
+                ch_init = float(lead_ch.get("initial_cash") or (ch_h[0]["equity"] if ch_h else 1.0))
+                ch_cur = float(lead_ch.get("equity") or (ch_h[-1]["equity"] if ch_h else ch_init))
+                ch_ret = ((ch_cur / ch_init) - 1.0) * 100.0 if ch_init > 0 else 0.0
+                ch_pos = len(lead_ch.get("positions") or {})
+                ch_cl = len(lead_ch.get("closed_trades") or [])
+                tag = "K5_OR" if market == "KR" else "R4"
+                lines.append(f"• AI 도전자({tag}): {ch_days}일 · 수익 {ch_ret:+.2f}% · 보유 {ch_pos} · 청산 {ch_cl}건")
+        except Exception:
+            pass
+
+    # 3) Data-Lab v2 (6 books for this market — 1-month real-time tracker)
+    try:
+        from data_lab import DATA_LAB_DIR, LIVE_1M_TARGET_DAYS
+
+        ld = lab_dir if lab_dir is not None else DATA_LAB_DIR
+        lp = ld / "lab_state.json"
+        sp = ld / "ledger_summary.json"
+        if lp.exists():
+            lst = json.loads(lp.read_text(encoding="utf-8"))
+            lsm = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else {}
+            m_books = [b for b in (lst.get("books") or {}).values() if b.get("market") == market]
+            bm = lst.get("book_metrics") or {}
+            if m_books:
+                l_days = max(max(0, len(b.get("equity_history") or []) - 1) for b in m_books)
+                l_open = sum(len(b.get("positions") or {}) for b in m_books)
+                l_closed = sum(len(b.get("closed_trades") or []) for b in m_books)
+                l_asof = max(str(b.get("last_processed_date") or "") for b in m_books)
+                today_new = sum(
+                    1
+                    for b in m_books
+                    for p in (b.get("positions") or {}).values()
+                    if str(p.get("entry_date") or "") == l_asof
+                )
+                today_exit = sum(
+                    1
+                    for b in m_books
+                    for tr in (b.get("closed_trades") or [])
+                    if str(tr.get("exit_date") or "") == l_asof
+                )
+                lines.append(
+                    f"• 🧪 Data-Lab(6계좌): {l_days}/{LIVE_1M_TARGET_DAYS}일 · 보유 {l_open} · 누적청산 {l_closed}건 (오늘 진입 {today_new} / 청산 {today_exit})"
+                )
+                short_names = {
+                    "WIDE_SWING": "완화스윙",
+                    "SURGE_4ENG": "급등4엔진",
+                    "R4_CHANNEL": "R4채널",
+                    "ALL543_MOM": "전종목모멘텀",
+                    "ALL284_MOM": "전종목모멘텀",
+                    "PULLBACK_DIP": "눌림목",
+                    "SHORT_SWING": "단기6일",
+                }
+                bits = []
+                for b in m_books:
+                    bn = str(b.get("book_name") or "")
+                    suf = bn.replace(f"LAB_{market}_", "")
+                    lbl = short_names.get(suf, suf)
+                    ret_v = float((bm.get(bn) or {}).get("total_ret_pct", 0.0))
+                    bits.append(f"{lbl} {ret_v:+.1f}%")
+                if bits:
+                    lines.append("  " + " | ".join(bits[:3]))
+                    if len(bits) > 3:
+                        lines.append("  " + " | ".join(bits[3:6]))
+                m_led = sum(int(g.get("count") or 0) for g in (lsm.get("groups") or []) if g.get("market") == market)
+                lines.append(f"• 전수 판정 원장({mkt_ko}): {m_led:,}건 누적 (상세 /lab)")
+    except Exception:
+        pass
+
+    lines.append(f"※ {flag} PAPER 모의투자 결과이며 수익을 보장하지 않습니다.")
+    return "\n".join(lines)
+
+
+def format_market_brief_blocks(
+    state: dict,
+    market: str,
+    slot: str = "kr_close",
+    macro_path: Optional[Path] = MACRO_JSON,
+    theme_json_path: Optional[Path] = THEME_JSON,
+    ops_state_path: Optional[Path] = OPS_STATE_JSON,
+    surge_json_path: Optional[Path] = EARNINGS_TOP_JSON,
+    lab_dir: Optional[Path] = None,
+    include_intraday_live: Optional[bool] = None,
+    intraday_checker=None,
+) -> List[str]:
+    """Build mobile-friendly short card blocks (3 cards pre/intraday, 4 cards post-close with daily PAPER report)."""
+    ms = state["market_status"][market]
+    b = _select_lead_book(state, market)
+    max_p = int(b["policy"]["max_positions"])
+    cands = b.get("pending_buys") or []
+    watch = ms.get("watch_near") or []
+    ch_watch = ms.get("channel_watch") or []
+    as_of = str(ms.get("as_of_date") or "—")
+
+    flag = "🇰🇷" if market == "KR" else "🇺🇸"
+    mkt_ko = "한국장" if market == "KR" else "미국장"
+    is_close_slot = slot in ("kr_close", "us_morning")
+    n_tot = 4 if is_close_slot else 3
+    slot_tag = {
+        "kr_pre": "08:30 장전",
+        "kr_closebet": "14:00 종가배팅",
+        "kr_close": "마감",
+        "us_morning": "마감",
+        "us_evening": "21:30 장전",
+    }.get(slot, "")
+
+    # ---------- BLOCK 1: 오늘 결론 & 5상태 종합지수 경보 ----------
+    b1: List[str] = [f"{flag} [1/{n_tot} 오늘 결론 · {mkt_ko} {slot_tag}] ({as_of})"]
+    idx_lines: List[str] = []
+    try:
+        from index_channel_gate import format_index_channel_telegram_lines
+
+        idx_lines = format_index_channel_telegram_lines(market)
+    except Exception:
+        idx_lines = []
+
+    if idx_lines:
+        # Pick the primary verdict arrow line first, then concise index lines
+        verdicts = [x.strip() for x in idx_lines if x.strip().startswith("→")]
+        headers = [x.strip() for x in idx_lines if x.strip().startswith("•")]
+        if verdicts:
+            b1.append(f"• 판정: {verdicts[0].lstrip('→').strip()}")
+        for hl in headers[:2]:
+            b1.append(hl)
+    else:
+        b1.append(f"• 장세: {ms.get('regime_label', '—')} (비중 {ms.get('size_pct', 0)}%)")
+
+    macro_line = load_macro_summary_line(macro_path=macro_path, as_of_date=as_of or None)
+    if macro_line:
+        b1.append(f"• 거시위험: {macro_line.split('|')[0].strip()}")
+    n_pos_open = len(b.get("positions") or {})
+    b1.append(f"• 매수권: {len(cands)}건 | 본진 보유: {n_pos_open}종목")
+    if slot == "kr_pre":
+        b1.append("• 원칙: 시가갭 +4%↑ 추격 금지 · 14:00 종가배팅 대기")
+    elif slot == "kr_closebet":
+        b1.append("• 원칙: 시가갭 +4%↓ · 당일 +5%↓ · 과열 75점↓만 진입")
+
+    # ---------- BLOCK 2: 매수 후보 & 최선호주 TOP 3 ----------
+    b2: List[str] = [f"🎯 [2/{n_tot} 매수권 & 최선호 TOP 3 · {mkt_ko}]"]
+    if cands:
+        for idx_i, c in enumerate(cands[:max_p], start=1):
+            px_s = _fmt_price(float(c["last_close"]), market)
+            sl_s = _fmt_price(float(c["stop_price"]), market)
+            th = c.get("theme") or ""
+            th_s = f" · {th}" if th else ""
+            b2.append(f"{idx_i}) {_fmt_stock_label(c['name'], c['symbol'])} {px_s}{th_s} (비중 {c['slot_weight_pct']}% · 손절 {sl_s})")
+    else:
+        b2.append("• 즉시 매수권: 없음 (현금 대기)")
+
+    # Compact Top 3 watchlist (deduplicated across AI Ops top_picks -> channel_watch -> watch_near)
+    ops_picks, _ = _load_ops_market_snapshot(market, ops_state_path=ops_state_path)
+    shown_syms = {c["symbol"] for c in cands[:max_p]}
+    top3_lines: List[str] = []
+    if ops_picks:
+        for p in ops_picks:
+            if p["symbol"] in shown_syms or len(top3_lines) >= 3:
+                continue
+            shown_syms.add(p["symbol"])
+            px_s = _fmt_price(float(p["last_close"]), market)
+            oh_s = f" · 과열 {p['overheat_score']:.0f}" if p.get("overheat_score") is not None else ""
+            top3_lines.append(f"{len(top3_lines)+1}) {_fmt_stock_label(p['name'], p['symbol'])} {px_s} — {p.get('theme','')} {oh_s}".strip())
+    for cw in ch_watch:
+        if cw["symbol"] in shown_syms or len(top3_lines) >= 3:
+            continue
+        shown_syms.add(cw["symbol"])
+        px_s = _fmt_price(float(cw["last_close"]), market)
+        lo_s = f"{cw['lower']:,.0f}" if market == "KR" else f"${cw['lower']:,.0f}"
+        up_s = f"{cw['upper']:,.0f}" if market == "KR" else f"${cw['upper']:,.0f}"
+        top3_lines.append(f"{len(top3_lines)+1}) {_fmt_stock_label(cw['name'], cw['symbol'])} {px_s} — 채널 {cw.get('zone','')} ({lo_s}↔{up_s})")
+    for w in watch:
+        if w["symbol"] in shown_syms or len(top3_lines) >= 3:
+            continue
+        shown_syms.add(w["symbol"])
+        px_s = _fmt_price(float(w["last_close"]), market)
+        fv = "⚠️적자" if w.get("fund_verdict") == "적자주의" else (w.get("fund_verdict") or "관찰")
+        top3_lines.append(f"{len(top3_lines)+1}) {_fmt_stock_label(w['name'], w['symbol'])} {px_s} — {fv} · 거래량 {w.get('vol_ratio', 1.0):.1f}x")
+    if top3_lines:
+        b2.extend(top3_lines)
+
+    # For 14:00 kr_closebet slot, attach concise live intraday gap/chase verdicts directly to Block 2
+    do_live = (
+        include_intraday_live
+        if include_intraday_live is not None
+        else (slot == "kr_closebet" and (intraday_checker is not None or ops_state_path == OPS_STATE_JSON))
+    )
+    if do_live:
+        live_lines = _format_intraday_closebet_section(
+            market=market, cands=cands, watch=watch, ops_picks=ops_picks, intraday_checker=intraday_checker
+        )
+        b2.extend([ln for ln in live_lines if ln.strip()][:5])
+
+    # ---------- BLOCK 3: 급등초입 레이더 & 주도 테마 ----------
+    b3: List[str] = [f"🚀 [3/{n_tot} 급등초입 & 주도테마 · {mkt_ko}]"]
+    _, theme_lines = load_market_theme_lines(market, theme_json_path=theme_json_path, top_n=3)
+    if theme_lines:
+        short_th = []
+        for idx_t, tl in enumerate(theme_lines[:3], start=1):
+            # Extract compact theme name + heat score
+            clean_t = tl.split(". ", 1)[-1].split(" · 대장")[0].strip()
+            short_th.append(f"①②③"[idx_t - 1] + " " + clean_t)
+        b3.append("• 주도테마: " + " | ".join(short_th))
+
+    _, surge_lines = load_surge_radar_lines(market, surge_json_path=surge_json_path, top_n=3)
+    if surge_lines:
+        # Compact surge candidates (skip verbose legend line, keep candidates + top-check lines)
+        cand_rows = [ln for ln in surge_lines if not ln.startswith("ℹ️")]
+        b3.extend(cand_rows[:9])
+    else:
+        b3.append("• 흑자·실적개선 급등초입 후보 없음 (상세 /surge)")
+
+    blocks = ["\n".join(b1), "\n".join(b2), "\n".join(b3)]
+
+    # ---------- BLOCK 4 (POST-CLOSE ONLY: kr_close 16:00 & us_morning 07:30): 모의투자 마감 보고 ----------
+    if is_close_slot:
+        blocks.append(
+            format_paper_close_report_card(
+                state=state,
+                market=market,
+                block_label=f"4/{n_tot}",
+                ops_state_path=ops_state_path,
+                lab_dir=lab_dir,
+            )
+        )
+    return blocks
+
+
 def send_briefing_slot(
     slot: str,
     paper_state_path: Path = PAPER_STATE,
     macro_path: Optional[Path] = MACRO_JSON,
     theme_json_path: Optional[Path] = THEME_JSON,
 ) -> Tuple[bool, str]:
-    """Send one briefing slot (`us_morning`, `kr_close`, `us_evening`) or all 3 (`all3`) as separate messages."""
+    """Send one briefing slot (`us_morning`, `kr_pre`, `kr_closebet`, `kr_close`, `us_evening`) as clean short cards."""
     try:
         token, chat_id = load_cmd_bot_config()
     except ValueError as err:
@@ -1001,11 +1263,14 @@ def send_briefing_slot(
         if sl not in SLOT_MARKET:
             return False, f"지원하지 않는 슬롯: {sl}"
         mkt = SLOT_MARKET[sl]
-        text = format_market_brief(st, mkt, slot=sl, macro_path=macro_path, theme_json_path=theme_json_path)
-        ok, err = send_telegram_text(token, chat_id, text)
-        if not ok:
-            return False, f"{sl} 전송 실패 ({err})"
-        sent_labels.append(f"{sl}({SLOT_LABELS[sl]})")
+        blocks = format_market_brief_blocks(st, mkt, slot=sl, macro_path=macro_path, theme_json_path=theme_json_path)
+        for bi, blk in enumerate(blocks, start=1):
+            ok, err = send_telegram_text(token, chat_id, blk)
+            if not ok:
+                return False, f"{sl} 블록 {bi}/{len(blocks)} 전송 실패 ({err})"
+            if bi < len(blocks):
+                time.sleep(0.25)
+        sent_labels.append(f"{sl}({SLOT_LABELS[sl]} · {len(blocks)}블록)")
     return True, f"전송 완료: {', '.join(sent_labels)}"
 
 
@@ -1059,6 +1324,13 @@ def handle_authorized_command(
         from ai_ops import format_ops_telegram_summary
 
         return format_ops_telegram_summary()
+    if cmd in ("/paper", "/report"):
+        if not paper_state_path.exists():
+            return "PAPER 챔피언 원장이 아직 초기화되지 않았습니다."
+        st = json.loads(paper_state_path.read_text(encoding="utf-8"))
+        c_kr = format_paper_close_report_card(st, "KR", block_label="한국")
+        c_us = format_paper_close_report_card(st, "US", block_label="미국")
+        return c_kr + "\n\n" + c_us
     if cmd == "/lab":
         from data_lab import format_data_lab_telegram_summary
 
@@ -1156,6 +1428,7 @@ def run_polling() -> None:
                 {"command": "us", "description": "미국장 마감 브리핑 (장세·거시0~100·매수·테마)"},
                 {"command": "us_watch", "description": "저녁 미국장 관심종목 집중 브리핑"},
                 {"command": "ops", "description": "AI 오퍼레이션 (챔피언 vs 도전자 경쟁·복기)"},
+                {"command": "paper", "description": "한·미 모의투자 마감 결과 요약 카드"},
                 {"command": "lab", "description": "Data-Lab v2 12계좌 1달 실시간 검증실"},
                 {"command": "surge", "description": "흑자·실적개선 4대 급등초입 후보 & 꼭지점수"},
                 {"command": "theme", "description": "한·미 주도 테마 TOP 4 및 대장·후발주"},

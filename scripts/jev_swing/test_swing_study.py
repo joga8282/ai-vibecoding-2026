@@ -2240,6 +2240,62 @@ class TestJevSwingStudy(unittest.TestCase):
             self.assertIsNotNone(rep)
             self.assertIn("Data-Lab", rep)
 
+    def test_telegram_card_blocks_and_daily_paper_close_report(self):
+        import json
+        import tempfile
+        from telegram_cmd_bot import format_market_brief_blocks, handle_authorized_command
+
+        fake_state = {
+            "market_status": {
+                "KR": {
+                    "as_of_date": "2026-12-22", "regime_label": "하락장 (BEAR)", "size_pct": 0,
+                    "bench_close": 5177.4, "bench_vs_ma20_pct": 0.5, "breadth_ma20_pct": 60.0,
+                    "watch_near": [{"symbol": "138040", "name": "메리츠금융지주", "last_close": 126700.0, "vol_ratio": 1.3, "fund_verdict": "흑자우량"}],
+                    "channel_watch": [],
+                },
+                "US": {
+                    "as_of_date": "2026-12-21", "regime_label": "상승장 (BULL)", "size_pct": 100,
+                    "bench_close": 731.5, "bench_vs_ma20_pct": 1.8, "breadth_ma20_pct": 70.0,
+                    "watch_near": [],
+                    "channel_watch": [{"symbol": "LLY", "name": "LLY", "last_close": 1315.0, "lower": 1380.0, "upper": 1549.0, "zone": "저점매수권"}],
+                },
+            },
+            "books": {
+                "KR_M2_챔피언_바닥V2_집중3슬롯": {
+                    "book_name": "KR_M2_챔피언_바닥V2_집중3슬롯", "market": "KR", "initial_cash": 30000000.0,
+                    "policy": {"max_positions": 3}, "positions": {}, "closed_trades": [], "pending_buys": [],
+                    "equity_history": [{"date": "2026-12-22", "equity": 30000000.0}],
+                },
+                "US_M2_챔피언_RS돌파_집중3슬롯": {
+                    "book_name": "US_M2_챔피언_RS돌파_집중3슬롯", "market": "US", "initial_cash": 20000.0,
+                    "policy": {"max_positions": 3}, "positions": {}, "closed_trades": [], "pending_buys": [],
+                    "equity_history": [{"date": "2026-12-21", "equity": 20000.0}],
+                },
+            },
+        }
+        with tempfile.TemporaryDirectory() as td:
+            p_st = Path(td) / "state.json"
+            p_st.write_text(json.dumps(fake_state), encoding="utf-8")
+            # Pre-market slot -> 3 cards
+            b_pre = format_market_brief_blocks(fake_state, "KR", slot="kr_pre", macro_path=None, theme_json_path=Path(td) / "no.json", ops_state_path=Path(td) / "no.json", surge_json_path=Path(td) / "no.json", lab_dir=Path(td) / "no_lab")
+            self.assertEqual(len(b_pre), 3)
+            self.assertIn("[1/3 오늘 결론", b_pre[0])
+            self.assertIn("[2/3 매수권 & 최선호 TOP 3", b_pre[1])
+            self.assertIn("[3/3 급등초입 & 주도테마", b_pre[2])
+
+            # Post-close slots (kr_close & us_morning) -> 4 cards including daily PAPER result report!
+            b_kr = format_market_brief_blocks(fake_state, "KR", slot="kr_close", macro_path=None, theme_json_path=Path(td) / "no.json", ops_state_path=Path(td) / "no.json", surge_json_path=Path(td) / "no.json", lab_dir=Path(td) / "no_lab")
+            b_us = format_market_brief_blocks(fake_state, "US", slot="us_morning", macro_path=None, theme_json_path=Path(td) / "no.json", ops_state_path=Path(td) / "no.json", surge_json_path=Path(td) / "no.json", lab_dir=Path(td) / "no_lab")
+            self.assertEqual(len(b_kr), 4)
+            self.assertEqual(len(b_us), 4)
+            self.assertIn("[4/4 모의투자 마감 보고 · 한국장]", b_kr[3])
+            self.assertIn("[4/4 모의투자 마감 보고 · 미국장]", b_us[3])
+
+            rep = handle_authorized_command(12345, "private", "/paper", allowed_chat_id=12345, paper_state_path=p_st)
+            self.assertIsNotNone(rep)
+            self.assertIn("모의투자 마감 보고 · 한국장", rep)
+            self.assertIn("모의투자 마감 보고 · 미국장", rep)
+
 
 if __name__ == "__main__":
     unittest.main()
