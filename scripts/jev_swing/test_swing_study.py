@@ -2424,6 +2424,81 @@ class TestJevSwingStudy(unittest.TestCase):
         self.assertIsNotNone(cmd_rep)
         self.assertIn("순환매", cmd_rep)
 
+    def test_pick_tracker_record_grade_and_pattern_extraction(self):
+        import json
+        import tempfile
+        from pick_tracker import format_pick_tracker_telegram, run_pick_tracker
+        from telegram_cmd_bot import handle_authorized_command
+
+        p_kr = _make_synthetic_panel("KR", n_days=140, n_syms=4, seed=41)
+        p_us = _make_synthetic_panel("US", n_days=140, n_syms=4, seed=42)
+        # Pick date = 6 trading days before the end so 1d, 3d, 5d are graded (10d stays False = zero look-ahead!)
+        d_pick = p_kr.dates[-7]
+        p_kr.close[-6:, 0] = p_kr.close[-7, 0] * np.array([1.03, 1.05, 1.08, 1.10, 1.12, 1.15])
+        p_kr.high[-6:, 0] = p_kr.close[-6:, 0] * 1.02
+        p_kr.low[-6:, 0] = p_kr.close[-6:, 0] * 0.99
+
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            sj = tdp / "surge.json"
+            rj = tdp / "rot.json"
+            sj.write_text(
+                json.dumps({
+                    "as_of_date": d_pick,
+                    "markets": {
+                        "KR": {
+                            "as_of_date": d_pick,
+                            "candidates": [
+                                {
+                                    "symbol": p_kr.symbols[0], "name": "급등주A", "tier": "중소형주",
+                                    "sector": "전력", "engines": "E1", "eff_sector_score": 85.0,
+                                    "close": float(p_kr.close[-7, 0]), "top_score": 15.0,
+                                    "news_score": 15, "profit_yoy_pct": 120.0, "bad_news_block": False,
+                                },
+                                {
+                                    "symbol": p_kr.symbols[1], "name": "급등주B", "tier": "중소형주",
+                                    "sector": "전력", "engines": "E1", "eff_sector_score": 82.0,
+                                    "close": float(p_kr.close[-7, 1]), "top_score": 18.0,
+                                    "news_score": 10, "profit_yoy_pct": 80.0, "bad_news_block": False,
+                                },
+                            ],
+                        },
+                        "US": {"as_of_date": p_us.dates[-1], "candidates": []},
+                    },
+                }),
+                encoding="utf-8",
+            )
+            rj.write_text(json.dumps({"markets": {"KR": {"as_of_date": d_pick, "rotation_laggards": [], "prelaunch_coiled": []}, "US": {"as_of_date": p_us.dates[-1], "rotation_laggards": [], "prelaunch_coiled": []}}}), encoding="utf-8")
+
+            res1 = run_pick_tracker(
+                tracker_dir=tdp / "pt",
+                surge_json=sj,
+                rotation_json=rj,
+                panels_override={"KR": p_kr, "US": p_us},
+            )
+            self.assertTrue(res1["ok"])
+            self.assertEqual(res1["added_picks"], 2)
+            self.assertEqual(res1["summary"]["graded_5d"], 2)
+            self.assertEqual(res1["summary"]["graded_10d"], 0)
+            self.assertGreater(len(res1["summary"]["top_patterns"]), 0)
+
+            # Idempotency check
+            res2 = run_pick_tracker(
+                tracker_dir=tdp / "pt",
+                surge_json=sj,
+                rotation_json=rj,
+                panels_override={"KR": p_kr, "US": p_us},
+            )
+            self.assertEqual(res2["added_picks"], 0)
+            self.assertEqual(res2["total_picks"], 2)
+
+            txt = format_pick_tracker_telegram(tdp / "pt", compact=False)
+            self.assertIn("고상승률 조건 랭킹", txt)
+            self.assertIn("급등주A", txt)
+            cmd_r = handle_authorized_command(12345, "private", "/picks", allowed_chat_id=12345)
+            self.assertIsNotNone(cmd_r)
+            self.assertIn("Pick Tracker", cmd_r)
+
 
 if __name__ == "__main__":
     unittest.main()

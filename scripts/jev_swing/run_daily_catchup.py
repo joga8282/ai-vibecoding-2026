@@ -56,9 +56,16 @@ def _default_ai_ops_hook(paper_dir: Path, incoming_dir: Path) -> Optional[dict]:
     try:
         from data_lab import DATA_LAB_DIR, run_data_lab
 
-        out["data_lab"] = run_data_lab(lab_dir=DATA_LAB_DIR)
+        out["data_lab"] = run_data_lab(lab_dir=DATA_LAB_DIR, incoming_dir=incoming_dir)
     except Exception as err:
         out["data_lab"] = {"ok": False, "error": f"{type(err).__name__}: {err}"}
+
+    try:
+        from pick_tracker import PICK_TRACKER_DIR, run_pick_tracker
+
+        out["pick_tracker"] = run_pick_tracker(tracker_dir=PICK_TRACKER_DIR, incoming_dir=incoming_dir)
+    except Exception as err:
+        out["pick_tracker"] = {"ok": False, "error": f"{type(err).__name__}: {err}"}
 
     return out or None
 

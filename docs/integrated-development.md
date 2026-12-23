@@ -54,3 +54,7 @@
 
 ### 2026-12-23 한국 급등초입·순환매·`Data-Lab` 중소형주(`234종목`) 전면 편입 (`309 → 543전종목`)
 - `earnings_surge_top_study.py`·`data_lab.py`·`rotation_prelaunch.py`·`telegram_cmd_bot.py`에서 한국 중소형주 234종목까지 전면 포착 및 `중소형·`/`중형·` 라벨 표시 적용(본진 `M1` 대형158은 보호 유지). 단위 테스트 **43/43 통과**. PAPER 전용 유지.
+
+
+### 2026-12-23 추천종목 1개월 고상승률 패턴 추적기(`pick_tracker.py`) 구축 및 `Data-Lab` 신규봉 병합 보완
+- `pick_tracker.py` 신설 + `run_daily_catchup.py`·`telegram_cmd_bot.py`(`/picks`, `4/4` 마감 카드) 연동 + `data_lab.py` `incoming/` 신규 일봉 자동 병합 보완. 단위 테스트 **44/44 통과**. PAPER 전용 유지.

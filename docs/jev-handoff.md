@@ -128,3 +128,10 @@
 ### 2026-12-23 한국 급등초입 레이더·순환매·`Data-Lab` 중소형주(`234종목`) 전면 편입 (`309 → 543전종목`) 완료
 - 수정 파일: `scripts/jev_swing/earnings_surge_top_study.py`(급등초입 레이더 `kr_mask`를 대형+중형 309 → **한국 543전종목[대형 158 + 중형 151 + 중소형 234]**으로 확대, `tier` 필드 추가), `scripts/jev_swing/data_lab.py`(`LAB_KR_SURGE_4ENG` 543전종목 확대), `scripts/jev_swing/rotation_prelaunch.py`(중소형주 티어 태그 및 KR 순환매/응축주 중소형주 보장 노출), `scripts/jev_swing/telegram_cmd_bot.py`(카드 3에 `중소형·`/`중형·` 라벨 표기).
 - 본진 스윙(`M1` 대형우량주 158)과 동결 `champion-paper/`는 무변경 보존(PAPER 전용). 단위 테스트 **43/43 통과 (`1.760s`)**.
+
+
+### 2026-12-23 추천종목 1개월 고상승률 패턴 추적기(`pick_tracker.py`) 구축 및 `Data-Lab` `incoming/` 병합 버그 수정·실체결 검증 완료
+- 추가·수정 파일:
+  - `scripts/jev_swing/pick_tracker.py` (신규): 매일 추천된 3개 군(`SURGE` 급등초입 · `ROTATION` 미상승 순환매 · `PRELAUNCH` 내일 발사직전 응축주)을 `.ai-observer/studies/jev-swing/pick-tracker/picks_ledger.jsonl`에 진입 시점 피처(티어·엔진·테마열기·과열·꼭지·박스폭·속보점수·이익성장률)와 함께 자동 박제하고, 매 거래일 `1·3·5·10·20일` 수익률·최고상승률(`MFE`)·최대손실(`MAE`)을 무누수로 자동 채점해 고상승률 조건 랭킹 자동 추출(`/picks` 명령 및 `4/4` 마감 카드 1줄 요약 연동).
+  - `scripts/jev_swing/data_lab.py`: `run_data_lab`·`run_causal_warmup_baseline`가 `champion-paper/incoming/` 신규 확정 일봉을 자동 병합(`_load_panel_with_incoming`)하도록 핵심 버그 수정.
+  - `scripts/jev_swing/run_daily_catchup.py`, `scripts/jev_swing/telegram_cmd_bot.py`, `scripts/jev_swing/test_swing_study.py` (**44/44 통과, `1.709s`**). PAPER 전용 유지.

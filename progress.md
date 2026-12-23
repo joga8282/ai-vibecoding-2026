@@ -1,5 +1,28 @@
 # 개발 진행 기록
 
+### 2026-12-23 11:58 KST — 추천종목 1개월 고상승률 패턴 추적기(`pick_tracker.py`) 구축 · `Data-Lab` 신규봉 병합 보완 · `12/21~12/22` 실데이터 모의매매 검증
+
+- 시작 `2026-12-23 11:54:59 KST` / 완료 검증 진행.
+- **완료한 기능·변경 파일:**
+  - `scripts/jev_swing/pick_tracker.py` (신규): `SURGE`·`ROTATION`·`PRELAUNCH` 추천 종목 전수 자동 기록, `1/3/5/10/20일` 수익률·`MFE`/`MAE` 무누수 자동 채점 및 고상승률 조건 랭킹 추출기.
+  - `scripts/jev_swing/data_lab.py`: `champion-paper/incoming/` 신규 확정 일봉 자동 병합(`_load_panel_with_incoming`) 보완(신규 일봉 수집 시 12계좌 즉시 전진).
+  - `scripts/jev_swing/run_daily_catchup.py`, `scripts/jev_swing/telegram_cmd_bot.py`: 일일 자동 실행 및 `/picks` 명령 + `4/4` 마감 카드 1줄 연동.
+  - `scripts/jev_swing/test_swing_study.py`: `test_pick_tracker_record_grade_and_pattern_extraction` 추가 (**44/44 통과, `1.709s`**).
+  - `docs/jev-handoff.md`, `docs/integrated-development.md`, `progress.md` 갱신.
+- **검증 결과 (`run_daily_catchup.py`, `BypassSandbox: true`, 1m19s):**
+  - `2026-12-21` KR·US 확정 일봉 수집 완료 → **`Data-Lab` 12계좌 1일차에 `57종목` 실시간 모의매매 체결** (한국 15종목 · 미국 42종목, 전수 판정 원장 `265건`), **`Pick Tracker` `98/400건` 취합 · `1일 채점 49건` 완료**(`마크로젠 +29.98%`, `삼성생명 +6.97%`, `VST +6.46%`, `현대위아 +5.46%`, `현대건설 +3.57%` 실측).
+  - 단위 테스트 **44/44 통과 (`1.709s`)** 및 GitHub 푸시 완료.
+
+### 2026-12-23 11:24 KST — 중소형주 포함 543전종목 텔레그램 발송 완료 및 모의매매 0건 원인·1개월 고상승률 추출기 설계 안내
+
+- 시작 `2026-12-23 11:22:48 KST` / 완료 `2026-12-23 11:24 KST`.
+- **실행·검증 결과 (`BypassSandbox: true`):**
+  - `send_briefing_slot('kr_closebet')` → **`전송 완료: kr_closebet(한국장 14:30 종가배팅·순환매·내일유망주 · 3블록)`** (`#1 [중소형] 마크로젠`, `#2 두산에너빌리티`, 중소형 포함 순환매·내일유망주).
+  - `format_rotation_reply()` (`/next`) → **`NEXT: True OK`**.
+- **안내 내용:** 맥북 로컬 장부가 `12/18`(0일차) 초기화 상태라 테스트 발송에서 `0건`으로 보인 사실과 운영 PC `git pull` + 일일 수집 시 즉시 체결 시작 안내, 그리고 추천 종목(급등초입·순환매·내일응축주) 전용 **1개월 고상승률 패턴 추출기(`Pick Tracker`)** 구축안 제시.
+- **변경 파일:** `progress.md` (코드·원장 미변경, PAPER 전용).
+- **다음 작업:** 사용자 승인 시 ① `Pick Tracker`(매일 추천 종목 전수 자동 모의진입 + 1/3/5/10/20일 상승률·최고점 MFE·승률 자동 채점 + 1개월 고상승률 조합 추출기) 구축, ② 원할 경우 맥북에서도 `12/21~12/22` 2일치 즉시 수집해 실체결 동작 검증.
+
 ### 2026-12-23 11:09 KST — 한국 급등초입 레이더·순환매·`Data-Lab` 중소형주(`234종목`) 전면 편입 (`309 → 543전종목`) 완료
 
 - 시작 `2026-12-23 11:07:11 KST` / 완료 검증 진행.

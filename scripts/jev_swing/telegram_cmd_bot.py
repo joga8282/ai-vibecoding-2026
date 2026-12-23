@@ -88,6 +88,7 @@ COMMANDS_HELP = (
     "• /lab — 🧪 Data-Lab v2 (병렬 모의 12계좌 · 1달 실시간 검증실 · 판정 원장)\n"
     "• /surge — 🚀 흑자·실적개선 4대 급등초입 후보 & 대시세 꼭지점수(0~100)\n"
     "• /next — 🔄🌱 미상승 순환매 후발주 & 내일 급등초입 발사직전 유망주\n"
+    "• /picks — 📈 추천종목 1개월 고상승률 패턴 추적·랭킹 (Pick Tracker)\n"
     "• /theme — 🔥 한·미 주도 테마 TOP 4 & 대장·후발주\n"
     "• /status — 📊 현재 한·미 장세 및 60일 OOS PAPER 계좌 현황\n"
     "• /plan — 🧭 다음 진입 예정 종목 & 손절가\n"
@@ -1103,6 +1104,14 @@ def format_paper_close_report_card(
     except Exception:
         pass
 
+    try:
+        from pick_tracker import PICK_TRACKER_DIR, format_pick_tracker_telegram
+
+        if (PICK_TRACKER_DIR / "picks_summary.json").exists():
+            lines.append(format_pick_tracker_telegram(PICK_TRACKER_DIR, compact=True))
+    except Exception:
+        pass
+
     lines.append(f"※ {flag} PAPER 모의투자 결과이며 수익을 보장하지 않습니다.")
     return "\n".join(lines)
 
@@ -1370,6 +1379,10 @@ def handle_authorized_command(
         from rotation_prelaunch import format_rotation_reply
 
         return format_rotation_reply()
+    if cmd == "/picks":
+        from pick_tracker import format_pick_tracker_telegram
+
+        return format_pick_tracker_telegram(compact=False)
     if cmd == "/buy":
         return format_buy_zone_reply("ALL", paper_state_path)
     if cmd == "/status":
@@ -1465,6 +1478,7 @@ def run_polling() -> None:
                 {"command": "lab", "description": "Data-Lab v2 12계좌 1달 실시간 검증실"},
                 {"command": "surge", "description": "흑자·실적개선 4대 급등초입 후보 & 꼭지점수"},
                 {"command": "next", "description": "미상승 순환매 후발주 & 내일 급등초입 유망주"},
+                {"command": "picks", "description": "추천종목 1개월 고상승률 패턴 추적·랭킹"},
                 {"command": "theme", "description": "한·미 주도 테마 TOP 4 및 대장·후발주"},
                 {"command": "status", "description": "한·미 장세 및 60일 OOS PAPER 계좌 현황"},
                 {"command": "plan", "description": "다음 진입 예정 종목"},

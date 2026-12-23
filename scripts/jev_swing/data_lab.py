@@ -35,7 +35,8 @@ if LGB_LIB.exists() and str(LGB_LIB) not in sys.path:
     sys.path.insert(0, str(LGB_LIB))
 
 from ai_ops import AI_OPS_DIR, compute_book_metrics, step_challenger_book_one_day  # noqa: E402
-from champion_paper import CHAMP_PAPER_DIR, _load_expanded_panel, _load_theme_lookup  # noqa: E402
+from champion_paper import CHAMP_INCOMING_DIR, CHAMP_PAPER_DIR, _load_expanded_panel, _load_incoming_updates, _load_theme_lookup  # noqa: E402
+from paper_swing import append_daily_bars_to_panel  # noqa: E402
 from channel_rotation_study import compute_causal_regression_channel  # noqa: E402
 from close_bet_risk_study import (  # noqa: E402
     compute_macro_risk_index,
@@ -1063,10 +1064,23 @@ def _run_books_over_indices(
     return stepped_days, new_ledger_added
 
 
+def _load_panel_with_incoming(market: str, incoming_dir: Optional[Path] = CHAMP_INCOMING_DIR) -> Tuple[MarketPanel, Dict[str, dict]]:
+    panel, sym_meta = _load_expanded_panel(market)
+    if incoming_dir and incoming_dir.exists():
+        try:
+            inc = _load_incoming_updates(market, panel.dates[-1], incoming_dir)
+            if inc:
+                panel = append_daily_bars_to_panel(panel, inc)
+        except Exception:
+            pass
+    return panel, sym_meta
+
+
 def run_causal_warmup_baseline(
     lab_dir: Path = DATA_LAB_DIR,
     warmup_days: int = 250,
     markets: Tuple[str, ...] = ("KR", "US"),
+    incoming_dir: Optional[Path] = CHAMP_INCOMING_DIR,
     panels_override: Optional[Dict[str, Tuple[MarketPanel, Dict[str, dict]]]] = None,
     use_ai_boosters: bool = True,
     write_report: bool = True,
@@ -1074,7 +1088,7 @@ def run_causal_warmup_baseline(
     """Build isolated 250d (1-year) strictly-causal warmup baseline without touching live_forward state."""
     lab_dir.mkdir(parents=True, exist_ok=True)
     panels_map = {
-        mk: (panels_override[mk] if (panels_override and mk in panels_override) else _load_expanded_panel(mk))
+        mk: (panels_override[mk] if (panels_override and mk in panels_override) else _load_panel_with_incoming(mk, incoming_dir))
         for mk in markets
     }
     state = {
@@ -1131,6 +1145,7 @@ def run_data_lab(
     markets: Tuple[str, ...] = ("KR", "US"),
     warmup_days: int = 0,
     reset_live: bool = False,
+    incoming_dir: Optional[Path] = CHAMP_INCOMING_DIR,
     panels_override: Optional[Dict[str, Tuple[MarketPanel, Dict[str, dict]]]] = None,
     use_ai_boosters: bool = True,
 ) -> dict:
@@ -1141,7 +1156,7 @@ def run_data_lab(
     summary_path = lab_dir / "ledger_summary.json"
 
     panels_map = {
-        mk: (panels_override[mk] if (panels_override and mk in panels_override) else _load_expanded_panel(mk))
+        mk: (panels_override[mk] if (panels_override and mk in panels_override) else _load_panel_with_incoming(mk, incoming_dir))
         for mk in markets
     }
 
