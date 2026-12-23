@@ -72,7 +72,7 @@ MARKET_CLOSE_CUTOFF: Dict[str, Tuple[ZoneInfo, int, int]] = {
 # 5x Daily Briefing Schedule (KST, KR/US strictly separated, Final #1 Model Workflow):
 #   1) us_morning  : Tue-Sat 07:30~11:59 KST (after US Mon-Fri close)
 #   2) kr_pre      : Mon-Fri 08:30~10:30 KST (KR 1st research report before/near open, no gap chase)
-#   3) kr_closebet : Mon-Fri 14:00~15:20 KST (KR 2nd research report for 14:30~15:00 close-betting)
+#   3) kr_closebet : Mon-Fri 14:30~15:20 KST (KR 14:30 close-bet + un-surged rotation + tomorrow pre-launch!)
 #   4) kr_close    : Mon-Fri 16:00~19:59 KST (after KR Mon-Fri close — collects EOD bar & updates ledgers)
 #   5) us_evening  : Mon-Fri 21:30~23:45 KST (pre-market US watchlist before 22:30/23:30 KST open)
 BRIEFING_SLOT_SPECS: Dict[str, dict] = {
@@ -93,9 +93,9 @@ BRIEFING_SLOT_SPECS: Dict[str, dict] = {
     "kr_closebet": {
         "market": "KR",
         "kst_weekdays": (0, 1, 2, 3, 4),  # Mon~Fri KST
-        "start_hm": (14, 0),
+        "start_hm": (14, 30),
         "end_hm": (15, 20),
-        "label": "한국장 14:00 종가배팅 2차 체크",
+        "label": "한국장 14:30 종가배팅·순환매·내일유망주",
     },
     "kr_close": {
         "market": "KR",
@@ -491,6 +491,15 @@ def run_briefing_slot(
             if ctx_r and ctx_r.get("ok"):
                 meta["context_refreshed_date"] = today_kst
 
+        # At 14:30 KST (`kr_closebet`), run fresh live intraday anti-chase rotation & tomorrow pre-launch scan!
+        if slot == "kr_closebet" and paper_dir.resolve() == CHAMP_PAPER_DIR.resolve():
+            try:
+                from rotation_prelaunch import refresh_rotation_prelaunch
+
+                refresh_rotation_prelaunch(markets=("KR",), check_live=True, incoming_dir=incoming_dir)
+            except Exception:
+                pass
+
         ok_t, msg_t = send_fn(slot, paper_state_path=state_path)
         meta["last_run_kst"] = now_dt.isoformat(timespec="seconds")
         if ok_t:
@@ -603,8 +612,8 @@ def build_windows_briefing_tasks(root_dir: Path) -> List[str]:
         # 2) 오전 08:30 KST (월~금): 한국장 1차 리서치 보고 (아침 추격 금지)
         f'schtasks /Create /TN "JEV_Brief_KR_Pre" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 08:30 '
         f'/TR "{py} -B {script} --slot kr_pre" /F',
-        # 3) 오후 14:00 KST (월~금): 한국장 2차 리서치 · 14:30~15:00 종가배팅 체크
-        f'schtasks /Create /TN "JEV_Brief_KR_CloseBet" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 14:00 '
+        # 3) 오후 14:30 KST (월~금): 한국장 종가배팅·미상승 순환매·내일 급등초입 유망주
+        f'schtasks /Create /TN "JEV_Brief_KR_CloseBet" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 14:30 '
         f'/TR "{py} -B {script} --slot kr_closebet" /F',
         # 4) 오후 16:00 KST (월~금): 한국장 마감 분석 (일봉 수집 + 가상매매·AI Ops 갱신)
         f'schtasks /Create /TN "JEV_Brief_KR_Close" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 16:00 '

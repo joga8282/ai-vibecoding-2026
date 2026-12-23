@@ -114,3 +114,12 @@
 - 실전 검증(`earnings_surge_top_study.py --refresh-radar`, `BypassSandbox: true`, 15초):
   - **🇰🇷 한국 급등초입 `#1`: `두산에너빌리티(034020)` (`106.96점` · `E4` · `테마열기 87점` · 이익 `+98%` · 꼭지 `🟢23점` · `📰 🟢호재(+10)` `"실트론 인수·체코 원전 재편···두산, ‘수주·공급망’ 새 판 열린다"`)**, `#2 현대건설(000720)`, `#3 한화오션(042660)` 포착 확인!
   - **🇺🇸 미국 급등초입 `#1`: `ARM` (`117.88점` · `📰 🔥강한호재(+30)`), `#2 MCHP`, `#3 APP`, `#5 VST (`🔥강한호재 +30 · Amazon Nuclear Power`)** 포착 확인! PAPER 전용 유지.
+
+
+### 2026-12-23 오후 2시 반(`14:30 KST`) 종가배팅·미상승 순환매·내일 급등초입 유망주 자동화 (`rotation_prelaunch.py`) 완료
+- 추가·수정 파일:
+  - `scripts/jev_swing/rotation_prelaunch.py` (신규): 한국 543·미국 284 전종목에서 **① 대장주 급등 → 미상승 순환매 대기 후발주** + **② 내일 급등초입 발사직전 응축주**를 무누수 스캔하고, **`14:30` 장중 실시간 안티-추격 필터(`당일 +5%↑ 이미 급등한 종목 자동 제외`)** 적용 → `macro-v3/rotation_prelaunch_latest.json`.
+  - `scripts/jev_swing/run_daily_catchup.py`: `kr_closebet` 자동 발송 시각을 **`14:00 → 14:30 KST` (오후 2시 반)**으로 변경(Windows 작업 스케줄러 `JEV_Brief_KR_CloseBet` `/ST 14:30` 포함) 및 `14:30` 발송 직전 실시간 순환매·내일유망주 재스캔 연동.
+  - `scripts/jev_swing/refresh_daily_context.py`: `refresh_all_daily_context()`에 `refresh_rotation_prelaunch` 자동 연동.
+  - `scripts/jev_swing/telegram_cmd_bot.py`: 카드 `3/3`·`3/4`에 **🔄 순환매 대기 후발주 + 🌱 내일 급등초입 발사직전 응축주** 통합 및 `/next`(`/rotation`) 명령어 추가.
+  - `scripts/jev_swing/test_swing_study.py`: `test_rotation_prelaunch_scanner_and_1430_schedule` 추가 (43/43 통과). PAPER 전용 유지.

@@ -1287,10 +1287,11 @@ class TestJevSwingStudy(unittest.TestCase):
         )
 
         kst = ZoneInfo("Asia/Seoul")
-        # 2026-12-21 is Monday KST: no US morning (Sun night closed), has KR pre (08:30), closebet (14:00), close (16:00) & US evening (21:30)
+        # 2026-12-21 is Monday KST: no US morning (Sun night closed), has KR pre (08:30), closebet (14:30), close (16:00) & US evening (21:30)
         self.assertEqual(due_briefing_slots(datetime(2026, 12, 21, 7, 30, tzinfo=kst), {}), [])
         self.assertEqual(due_briefing_slots(datetime(2026, 12, 21, 8, 30, tzinfo=kst), {}), ["kr_pre"])
-        self.assertEqual(due_briefing_slots(datetime(2026, 12, 21, 14, 0, tzinfo=kst), {}), ["kr_closebet"])
+        self.assertEqual(due_briefing_slots(datetime(2026, 12, 21, 14, 0, tzinfo=kst), {}), [])
+        self.assertEqual(due_briefing_slots(datetime(2026, 12, 21, 14, 30, tzinfo=kst), {}), ["kr_closebet"])
         self.assertEqual(due_briefing_slots(datetime(2026, 12, 21, 16, 0, tzinfo=kst), {}), ["kr_close"])
         self.assertEqual(due_briefing_slots(datetime(2026, 12, 21, 21, 30, tzinfo=kst), {}), ["us_evening"])
         # 2026-12-22 is Tuesday KST: US morning active at 07:30 (Mon US close)
@@ -2281,7 +2282,7 @@ class TestJevSwingStudy(unittest.TestCase):
             self.assertEqual(len(b_pre), 3)
             self.assertIn("[1/3 오늘 결론", b_pre[0])
             self.assertIn("[2/3 매수권 & 최선호 TOP 3", b_pre[1])
-            self.assertIn("[3/3 급등초입 & 주도테마", b_pre[2])
+            self.assertIn("[3/3 급등초입·순환매·내일유망주", b_pre[2])
 
             # Post-close slots (kr_close & us_morning) -> 4 cards including daily PAPER result report!
             b_kr = format_market_brief_blocks(fake_state, "KR", slot="kr_close", macro_path=None, theme_json_path=Path(td) / "no.json", ops_state_path=Path(td) / "no.json", surge_json_path=Path(td) / "no.json", lab_dir=Path(td) / "no_lab")
@@ -2376,6 +2377,52 @@ class TestJevSwingStudy(unittest.TestCase):
             self.assertIn("테마열기 87점", joined)
             self.assertIn("📰 🟢호재(+10)", joined)
             self.assertIn("체코 원전 재편", joined)
+
+    def test_rotation_prelaunch_scanner_and_1430_schedule(self):
+        import json
+        import tempfile
+        from rotation_prelaunch import format_rotation_prelaunch_lines, format_rotation_reply, scan_market_rotation_and_prelaunch
+        from telegram_cmd_bot import handle_authorized_command
+
+        panel = _make_synthetic_panel("KR", n_days=150, n_syms=6, seed=31)
+        panel.close[-20:, 0] = np.linspace(10000.0, 13600.0, 20)
+        panel.high[-20:, 0] = panel.close[-20:, 0] * 1.01
+        panel.low[-20:, 0] = panel.close[-20:, 0] * 0.99
+        for j in (1, 2):
+            panel.close[-25:, j] = 20000.0 + np.linspace(-100.0, 200.0, 25)
+            panel.high[-25:, j] = panel.close[-25:, j] * 1.015
+            panel.low[-25:, j] = panel.close[-25:, j] * 0.985
+        meta = {s: {"name": f"원전전력{i}", "exchange": "KOSPI", "tier": "대형우량주"} for i, s in enumerate(panel.symbols)}
+        raw_fund = {
+            s: {
+                "dart_records": [
+                    {"effective_date": panel.dates[10], "year": 2024, "reprt_code": "11014", "revenue": 100.0, "net_income": 10.0, "equity": 200.0},
+                    {"effective_date": panel.dates[60], "year": 2025, "reprt_code": "11014", "revenue": 130.0, "net_income": 16.0, "equity": 220.0},
+                ]
+            }
+            for s in panel.symbols
+        }
+        def fake_live(yf_sym: str):
+            if yf_sym.startswith(panel.symbols[1]):
+                return (23600.0, 18.0, 18.5)
+            return (20160.0, 0.8, 1.2)
+
+        res = scan_market_rotation_and_prelaunch(panel, meta, raw_fund, check_live=True, max_intraday_ret_pct=5.0, live_fetcher=fake_live)
+        rot_syms = {x["symbol"] for x in res["rotation_laggards"]}
+        excl_syms = {x["symbol"] for x in res["already_surged_excluded"]}
+        self.assertNotIn(panel.symbols[1], rot_syms)
+        self.assertIn(panel.symbols[1], excl_syms)
+
+        with tempfile.TemporaryDirectory() as td:
+            jp = Path(td) / "rot.json"
+            jp.write_text(json.dumps({"markets": {"KR": res, "US": {"rotation_laggards": [], "prelaunch_coiled": []}}}), encoding="utf-8")
+            lns = format_rotation_prelaunch_lines("KR", json_path=jp)
+            self.assertTrue(any("순환매 대기 후발주" in x for x in lns))
+            rep_txt = format_rotation_reply(json_path=jp)
+            self.assertIn("순환매", rep_txt)
+        cmd_rep = handle_authorized_command(12345, "private", "/next", allowed_chat_id=12345)
+        self.assertIsNotNone(cmd_rep)
+        self.assertIn("순환매", cmd_rep)
 
 
 if __name__ == "__main__":

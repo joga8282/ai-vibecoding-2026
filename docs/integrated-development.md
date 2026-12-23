@@ -46,3 +46,7 @@
 ### 2026-12-23 급등초입 스캐너·`Data-Lab` `E4` 보강 및 무료 속보 뉴스·OpenDART 공시 점수화·악재 차단 통합
 - `news_catalyst.py` 신설 + `earnings_surge_top_study.py`(`refresh_latest_surge_radar` · `E4`/단기테마열기·거래량신선도 랭킹) · `data_lab.py`(`E4` 2차 발사봉 & `live_forward` 뉴스 기록) · `refresh_daily_context.py`(일일 자동 재스캔) · `telegram_cmd_bot.py`(속보 헤드라인·악재차단) 통합.
 - 실데이터 재스캔 검증: 한국 `#1 두산에너빌리티(034020, 🟢호재 +10 · 체코 원전 속보)` · `#2 현대건설` · `#3 한화오션`, 미국 `#1 ARM(🔥강한호재 +30)` 포착 확인. 단위 테스트 **42/42 통과**. PAPER 전용 유지.
+
+
+### 2026-12-23 오후 2시 반(`14:30 KST`) 미상승 순환매·내일 급등유망주 자동 브리핑 구축
+- `rotation_prelaunch.py` 신설(당일 `+5%↑` 기급등 자동 제외 실시간 필터), `kr_closebet` 스케줄 `14:30 KST` 변경(`run_daily_catchup.py`), 카드 3 및 `/next` 명령 통합(`telegram_cmd_bot.py`). 단위 테스트 **43/43 통과**. PAPER 전용 유지.

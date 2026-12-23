@@ -71,7 +71,7 @@ SLOT_MARKET: Dict[str, str] = {
 SLOT_LABELS: Dict[str, str] = {
     "us_morning": "아침 미국장 마감 브리핑",
     "kr_pre": "한국장 08:30 1차 리서치 보고",
-    "kr_closebet": "한국장 14:00 종가배팅 2차 체크",
+    "kr_closebet": "한국장 14:30 종가배팅·순환매·내일유망주",
     "kr_close": "한국장 16:00 마감 분석",
     "us_evening": "저녁 미국장 관심종목 브리핑",
 }
@@ -80,13 +80,14 @@ COMMANDS_HELP = (
     "📈 JEV 주식매매 브리핑 봇 (PAPER 전용 · 실주문 차단)\n"
     "• /kr — 🇰🇷 한국장 16:00 마감 분석 (장세·거시0~100·매수·관심·테마)\n"
     "• /kr_pre — ☀️ 한국장 08:30 개장 전 1차 리서치·매매의견\n"
-    "• /kr_cb — 🎯 한국장 14:00 종가배팅(14:30~15:00) 최종 체크\n"
+    "• /kr_cb — 🎯 한국장 14:30 종가배팅·미상승 순환매·내일 급등유망주\n"
     "• /us — 🇺🇸 미국장 마감 아침 브리핑 (장세·거시0~100·매수·관심·테마)\n"
     "• /us_watch — 🌙 저녁 미국장 관심종목 집중 브리핑\n"
     "• /ops — 🧠 AI 오퍼레이션 (챔피언 vs 도전자 경쟁·복기·승격제안)\n"
     "• /paper — 📊 한·미 모의투자 마감 결과 요약 카드 (챔피언·도전자·Data-Lab)\n"
     "• /lab — 🧪 Data-Lab v2 (병렬 모의 12계좌 · 1달 실시간 검증실 · 판정 원장)\n"
     "• /surge — 🚀 흑자·실적개선 4대 급등초입 후보 & 대시세 꼭지점수(0~100)\n"
+    "• /next — 🔄🌱 미상승 순환매 후발주 & 내일 급등초입 발사직전 유망주\n"
     "• /theme — 🔥 한·미 주도 테마 TOP 4 & 대장·후발주\n"
     "• /status — 📊 현재 한·미 장세 및 60일 OOS PAPER 계좌 현황\n"
     "• /plan — 🧭 다음 진입 예정 종목 & 손절가\n"
@@ -94,7 +95,7 @@ COMMANDS_HELP = (
     "⏰ 자동 브리핑 구성 (한국·미국 분리 · 최종 #1 모델 기준)\n"
     "  1) 07:30 KST (화~토) — 🇺🇸 미국장 마감 브리핑 (미국 #1 M6/M2)\n"
     "  2) 08:30 KST (월~금) — 🇰🇷 한국장 1차 리서치 보고 (아침 추격 금지)\n"
-    "  3) 14:00 KST (월~금) — 🇰🇷 한국장 2차 리서치 · 14:30~15:00 종가배팅 체크\n"
+    "  3) 14:30 KST (월~금) — 🇰🇷 한국장 종가배팅·미상승 순환매·내일 급등유망주\n"
     "  4) 16:00 KST (월~금) — 🇰🇷 한국장 마감 분석 (한국 #1 M1 흑자 종가배팅)\n"
     "  5) 21:30 KST (월~금) — 🇺🇸 저녁 미국장 관심종목 브리핑"
 )
@@ -1131,7 +1132,7 @@ def format_market_brief_blocks(
     n_tot = 4 if is_close_slot else 3
     slot_tag = {
         "kr_pre": "08:30 장전",
-        "kr_closebet": "14:00 종가배팅",
+        "kr_closebet": "14:30 종가배팅·순환매",
         "kr_close": "마감",
         "us_morning": "마감",
         "us_evening": "21:30 장전",
@@ -1164,9 +1165,9 @@ def format_market_brief_blocks(
     n_pos_open = len(b.get("positions") or {})
     b1.append(f"• 매수권: {len(cands)}건 | 본진 보유: {n_pos_open}종목")
     if slot == "kr_pre":
-        b1.append("• 원칙: 시가갭 +4%↑ 추격 금지 · 14:00 종가배팅 대기")
+        b1.append("• 원칙: 시가갭 +4%↑ 추격 금지 · 14:30 종가배팅·순환매 대기")
     elif slot == "kr_closebet":
-        b1.append("• 원칙: 시가갭 +4%↓ · 당일 +5%↓ · 과열 75점↓만 진입")
+        b1.append("• 원칙: 시가갭 +4%↓ · 당일 +5%↓ 미상승 종목만 선취매")
 
     # ---------- BLOCK 2: 매수 후보 & 최선호주 TOP 3 ----------
     b2: List[str] = [f"🎯 [2/{n_tot} 매수권 & 최선호 TOP 3 · {mkt_ko}]"]
@@ -1222,24 +1223,32 @@ def format_market_brief_blocks(
         )
         b2.extend([ln for ln in live_lines if ln.strip()][:5])
 
-    # ---------- BLOCK 3: 급등초입 레이더 & 주도 테마 ----------
-    b3: List[str] = [f"🚀 [3/{n_tot} 급등초입 & 주도테마 · {mkt_ko}]"]
+    # ---------- BLOCK 3: 급등초입 · 순환매 후발주 · 내일 발사직전 유망주 ----------
+    b3: List[str] = [f"🚀 [3/{n_tot} 급등초입·순환매·내일유망주 · {mkt_ko}]"]
     _, theme_lines = load_market_theme_lines(market, theme_json_path=theme_json_path, top_n=3)
     if theme_lines:
         short_th = []
         for idx_t, tl in enumerate(theme_lines[:3], start=1):
-            # Extract compact theme name + heat score
             clean_t = tl.split(". ", 1)[-1].split(" · 대장")[0].strip()
-            short_th.append(f"①②③"[idx_t - 1] + " " + clean_t)
+            short_th.append("①②③"[idx_t - 1] + " " + clean_t)
         b3.append("• 주도테마: " + " | ".join(short_th))
 
-    _, surge_lines = load_surge_radar_lines(market, surge_json_path=surge_json_path, top_n=3)
+    _, surge_lines = load_surge_radar_lines(market, surge_json_path=surge_json_path, top_n=2)
     if surge_lines:
-        # Compact surge candidates (skip verbose legend line, keep candidates + top-check lines)
-        cand_rows = [ln for ln in surge_lines if not ln.startswith("ℹ️")]
-        b3.extend(cand_rows[:9])
-    else:
-        b3.append("• 흑자·실적개선 급등초입 후보 없음 (상세 /surge)")
+        cand_rows = [ln for ln in surge_lines if not ln.startswith("ℹ️") and not ln.startswith("  [주요 급등주") and not ln.startswith("  - ")]
+        b3.extend(cand_rows[:6])
+
+    try:
+        from rotation_prelaunch import format_rotation_prelaunch_lines
+
+        rot_lines = format_rotation_prelaunch_lines(market, top_rot=2, top_pre=2)
+        if rot_lines:
+            b3.extend(rot_lines)
+    except Exception:
+        pass
+
+    if len(b3) <= 2:
+        b3.append("• 흑자·실적개선 급등초입/순환매 후보 없음 (상세 /surge · /next)")
 
     blocks = ["\n".join(b1), "\n".join(b2), "\n".join(b3)]
 
@@ -1355,6 +1364,10 @@ def handle_authorized_command(
         return format_data_lab_telegram_summary(compact=False)
     if cmd == "/surge":
         return format_surge_reply()
+    if cmd in ("/next", "/rotation"):
+        from rotation_prelaunch import format_rotation_reply
+
+        return format_rotation_reply()
     if cmd == "/buy":
         return format_buy_zone_reply("ALL", paper_state_path)
     if cmd == "/status":
@@ -1442,13 +1455,14 @@ def run_polling() -> None:
             "commands": [
                 {"command": "kr", "description": "한국장 16:00 마감 분석 (장세·거시0~100·매수·테마)"},
                 {"command": "kr_pre", "description": "한국장 08:30 1차 리서치·매매의견"},
-                {"command": "kr_cb", "description": "한국장 14:00 종가배팅 최종 체크"},
+                {"command": "kr_cb", "description": "한국장 14:30 종가배팅·순환매·내일유망주"},
                 {"command": "us", "description": "미국장 마감 브리핑 (장세·거시0~100·매수·테마)"},
                 {"command": "us_watch", "description": "저녁 미국장 관심종목 집중 브리핑"},
                 {"command": "ops", "description": "AI 오퍼레이션 (챔피언 vs 도전자 경쟁·복기)"},
                 {"command": "paper", "description": "한·미 모의투자 마감 결과 요약 카드"},
                 {"command": "lab", "description": "Data-Lab v2 12계좌 1달 실시간 검증실"},
                 {"command": "surge", "description": "흑자·실적개선 4대 급등초입 후보 & 꼭지점수"},
+                {"command": "next", "description": "미상승 순환매 후발주 & 내일 급등초입 유망주"},
                 {"command": "theme", "description": "한·미 주도 테마 TOP 4 및 대장·후발주"},
                 {"command": "status", "description": "한·미 장세 및 60일 OOS PAPER 계좌 현황"},
                 {"command": "plan", "description": "다음 진입 예정 종목"},

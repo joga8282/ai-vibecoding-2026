@@ -334,6 +334,7 @@ def refresh_all_daily_context(
     m_res = refresh_macro_and_oil_daily(macro_path=macro_path, oil_path=oil_path)
     t_res = refresh_latest_themes(theme_json_path=theme_json_path, incoming_dir=incoming_dir)
     s_res: Optional[dict] = None
+    rot_res: Optional[dict] = None
     if refresh_surge_radar:
         try:
             from earnings_surge_top_study import refresh_latest_surge_radar
@@ -341,7 +342,13 @@ def refresh_all_daily_context(
             s_res = refresh_latest_surge_radar(with_news=True, incoming_dir=incoming_dir)
         except Exception as exc:
             s_res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-    return {"ok": True, "macro": m_res, "themes": t_res, "surge_radar": s_res}
+        try:
+            from rotation_prelaunch import refresh_rotation_prelaunch
+
+            rot_res = refresh_rotation_prelaunch(markets=("KR", "US"), check_live=True, incoming_dir=incoming_dir)
+        except Exception as exc:
+            rot_res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    return {"ok": True, "macro": m_res, "themes": t_res, "surge_radar": s_res, "rotation_prelaunch": rot_res}
 
 
 if __name__ == "__main__":
