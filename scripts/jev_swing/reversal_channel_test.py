@@ -83,6 +83,7 @@ def compute_reversal_channel_state(
     regimes: List[str] = []
     mults_strict = np.zeros(T, dtype=np.float64)
     mults_overlay = np.ones(T, dtype=np.float64)  # multiplier applied ON TOP of base v2 regime sizing
+    last_up_rev_t = -999
 
     for t in range(T):
         ct, m20, m60, m120, s60, p60 = c[t], ma20[t], ma60[t], ma120[t], sl60[t], pos60[t]
@@ -95,6 +96,10 @@ def compute_reversal_channel_state(
             mults_overlay[t] = 1.0
             continue
 
+        ma20_rising = bool(t >= 3 and np.isfinite(m20) and np.isfinite(ma20[t - 3]) and m20 > ma20[t - 3])
+        above_ma20 = bool(np.isfinite(m20) and ct >= m20 * 0.995)
+        recent_breakout = (t - last_up_rev_t) <= 5
+
         # Base trend regime BEFORE reversal override
         is_bull = (ct > m60 and np.isfinite(m20) and m20 > m60 and s60 > 0.0003) or (
             np.isfinite(m120) and ct > m120 and ct > m20 and s60 > -0.0004
@@ -102,11 +107,12 @@ def compute_reversal_channel_state(
         is_bear = (ct < m60 and s60 < -0.0008) or (np.isfinite(m120) and ct < m120 and np.isfinite(m20) and m20 < m60 and s60 < 0.0)
         reg = "BULL" if is_bull else ("BEAR" if is_bear else "SIDEWAYS")
 
-        # 5-State Geometric Classification (User's Reversal Rule!)
-        if p60 >= 98.0 and (r5 > 0.0 or (np.isfinite(m20) and ct > m20)):
+        # 6-State Geometric Classification (with 5-day hysteresis separating Recovery Pullback from true Bear Resistance!)
+        if p60 >= 98.0 and (r5 > 0.0 or above_ma20):
             # Pierced ABOVE channel ceiling -> UPWARD TREND REVERSAL / BREAKOUT!
             st = "UP_REVERSAL"
             eff_reg = "BULL"  # Reversed to uptrend!
+            last_up_rev_t = t
             m_str = 1.00
             m_ov = 1.10  # Boost! Trend reversed upward!
         elif p60 <= 0.0:
@@ -116,15 +122,24 @@ def compute_reversal_channel_state(
             m_str = 0.00
             m_ov = 0.00  # Strictly block falling-knife breakdown!
         elif 78.0 <= p60 < 98.0 and (r1 <= 0.002 or (reg == "BEAR" and ct < m60)):
-            # Stuck strictly BELOW ceiling without breaking out -> TRUE TRAPPED RESISTANCE!
-            st = "TRAPPED_RESISTANCE"
-            eff_reg = reg
-            if reg == "BULL":
-                m_str, m_ov = 0.70, 0.80
-            elif reg == "SIDEWAYS":
-                m_str, m_ov = 0.35, 0.60
-            else:  # BEAR trapped under downtrend resistance!
-                m_str, m_ov = 0.00, 0.00
+            # Holding above rising MA20 / right after breakout -> RECOVERY_PULLBACK (종목장세), NOT Bear Ban!
+            if reg == "BEAR" and above_ma20 and (recent_breakout or ma20_rising):
+                st = "RECOVERY_PULLBACK"
+                eff_reg = "SIDEWAYS"
+                m_str, m_ov = 0.50, 0.85
+            elif reg == "BULL" and above_ma20 and recent_breakout:
+                st = "RECOVERY_PULLBACK"
+                eff_reg = "BULL"
+                m_str, m_ov = 0.80, 0.95
+            else:
+                st = "TRAPPED_RESISTANCE"
+                eff_reg = reg
+                if reg == "BULL":
+                    m_str, m_ov = 0.70, 0.85
+                elif reg == "SIDEWAYS":
+                    m_str, m_ov = 0.40, 0.65
+                else:  # Genuine BEAR trapped resistance (below MA20 / falling MA20)
+                    m_str, m_ov = 0.00, 0.00
         elif 0.0 < p60 <= 25.0 and r1 >= -0.005:
             # Holding strictly ABOVE floor -> TRUE HELD SUPPORT!
             st = "HELD_SUPPORT"
@@ -134,14 +149,19 @@ def compute_reversal_channel_state(
             else:
                 m_str, m_ov = 0.30, 0.50
         else:
-            st = "MID"
-            eff_reg = reg
-            if reg == "BULL":
-                m_str, m_ov = 1.00, 1.00
-            elif reg == "SIDEWAYS":
-                m_str, m_ov = 0.60, 1.00
+            if reg == "BEAR" and above_ma20 and (recent_breakout or ma20_rising):
+                st = "RECOVERY_PULLBACK"
+                eff_reg = "SIDEWAYS"
+                m_str, m_ov = 0.50, 0.85
             else:
-                m_str, m_ov = 0.00, 0.50
+                st = "MID"
+                eff_reg = reg
+                if reg == "BULL":
+                    m_str, m_ov = 1.00, 1.00
+                elif reg == "SIDEWAYS":
+                    m_str, m_ov = 0.60, 1.00
+                else:
+                    m_str, m_ov = 0.00, 0.50
 
         regimes.append(eff_reg)
         states.append(st)

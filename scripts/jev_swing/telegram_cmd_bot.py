@@ -89,6 +89,7 @@ COMMANDS_HELP = (
     "• /lab — 🧪 Data-Lab v2 (병렬 모의 12계좌 · 1달 실시간 검증실 · 판정 원장)\n"
     "• /surge — 🚀 흑자·실적개선 4대 급등초입 후보 & 대시세 꼭지점수(0~100)\n"
     "• /morning — 🇺🇸→🇰🇷 간밤 미국장 수혜 · 한국 차트바닥 대장주 후보 TOP 3\n"
+    "• /crisis — 🛡️ 글로벌 블랙스완 위기 조기경보 레이더 (전쟁·팬데믹·금융·오일 0~100)\n"
     "• /next — 🔄🌱 미상승 순환매 후발주 & 내일 급등초입 발사직전 유망주\n"
     "• /picks — 📈 추천종목 1개월 고상승률 패턴 추적·랭킹 (Pick Tracker)\n"
     "• /theme — 🔥 한·미 주도 테마 TOP 4 & 대장·후발주\n"
@@ -1202,6 +1203,7 @@ def format_paper_close_report_card(
                     "ALL284_MOM": "전종목모멘텀",
                     "PULLBACK_DIP": "눌림목",
                     "SHORT_SWING": "단기6일",
+                    "E1_SPY_PARK": "E1(SPY파킹)",
                 }
                 bits = []
                 for b in m_books:
@@ -1213,7 +1215,7 @@ def format_paper_close_report_card(
                 if bits:
                     lines.append("  " + " | ".join(bits[:3]))
                     if len(bits) > 3:
-                        lines.append("  " + " | ".join(bits[3:6]))
+                        lines.append("  " + " | ".join(bits[3:7]))
                 m_led = sum(int(g.get("count") or 0) for g in (lsm.get("groups") or []) if g.get("market") == market)
                 lines.append(f"• 전수 판정 원장({mkt_ko}): {m_led:,}건 누적 (상세 /lab)")
     except Exception:
@@ -1284,6 +1286,8 @@ def format_market_brief_blocks(
         joined_idx = "\n".join(idx_lines)
         if ("🔴매매 금지권" in joined_idx) or macro_prohibit:
             overall_zone = "🔴 매매 금지권"
+        elif ("🟡선별·종목장세" in joined_idx):
+            overall_zone = "🟡 선별·종목장세"
         elif ("🟡선별·분할권" in joined_idx) or macro_caution:
             overall_zone = "🟡 선별·분할권"
         else:
@@ -1311,6 +1315,14 @@ def format_market_brief_blocks(
         else:
             macro_disp = macro_head
         b1.append(f"• 거시위험: {macro_disp}")
+    try:
+        from macro_crisis_radar import format_crisis_radar_line
+
+        cr_line = format_crisis_radar_line()
+        if cr_line:
+            b1.append(cr_line)
+    except Exception:
+        pass
     n_pos_open = len(b.get("positions") or {})
     b1.append(f"• 매수권: {len(cands)}건 | 본진 보유: {n_pos_open}종목")
     if slot == "kr_pre":
@@ -1527,6 +1539,10 @@ def handle_authorized_command(
         from us_to_kr_morning_bridge import format_morning_bridge_reply
 
         return format_morning_bridge_reply()
+    if cmd in ("/crisis", "/blackswan"):
+        from macro_crisis_radar import format_crisis_radar_reply
+
+        return format_crisis_radar_reply()
     if cmd in ("/next", "/rotation"):
         from rotation_prelaunch import format_rotation_reply
 
@@ -1630,6 +1646,7 @@ def run_polling() -> None:
                 {"command": "lab", "description": "Data-Lab v2 12계좌 1달 실시간 검증실"},
                 {"command": "surge", "description": "흑자·실적개선 4대 급등초입 후보 & 꼭지점수"},
                 {"command": "morning", "description": "간밤 미국장 수혜·한국 차트바닥 대장주 TOP 3"},
+                {"command": "crisis", "description": "글로벌 블랙스완 위기 조기경보 레이더(0~100)"},
                 {"command": "next", "description": "미상승 순환매 후발주 & 내일 급등초입 유망주"},
                 {"command": "picks", "description": "추천종목 1개월 고상승률 패턴 추적·랭킹"},
                 {"command": "theme", "description": "한·미 주도 테마 TOP 4 및 대장·후발주"},

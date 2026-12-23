@@ -267,6 +267,24 @@ LAB_SPECS: Dict[str, dict] = {
         "max_close_chase_pct": 0.05,
         "strategy": "short_swing",
     },
+    "LAB_US_E1_SPY_PARK": {
+        "market": "US",
+        "label": "미국 균형 #1 E1 (유휴현금 SPY파킹 + S1 와이드저격 · SL8%/Tr15%/90일)",
+        "initial_cash": 20_000.0,
+        "idle_cash_park_symbol": "SPY",
+        "policy": {
+            "stop_loss_pct": 0.08,
+            "trailing_stop_pct": 0.15,
+            "trailing_activate_pct": 0.12,
+            "exit_below_ma20_after_days": None,
+            "max_hold_days": 90,
+            "max_positions": 3,
+        },
+        "overheat_block": 75.0,
+        "max_open_gap_pct": 0.04,
+        "max_close_chase_pct": 0.05,
+        "strategy": "e1_spy_park",
+    },
 }
 
 
@@ -316,6 +334,9 @@ def _new_lab_book(book_name: str, spec: dict, init_date: str) -> dict:
         "max_open_gap_pct": spec.get("max_open_gap_pct"),
         "max_close_chase_pct": spec.get("max_close_chase_pct"),
         "cash_buffer_pct": 0.0,
+        "idle_cash_park_symbol": spec.get("idle_cash_park_symbol"),
+        "parked_shares": 0.0,
+        "parked_value": 0.0,
         "positions": {},
         "pending_buys": [],
         "pending_sells": {},
@@ -642,8 +663,10 @@ def generate_day_lab_signals_and_ledger(
             "LAB_US_ALL284_MOM",
             "LAB_US_PULLBACK_DIP",
             "LAB_US_SHORT_SWING",
+            "LAB_US_E1_SPY_PARK",
         )
     )
+    sz_e1 = 0.0 if (dn_rev or macro_block) else (max(sz_v2, 0.75) if up_rev else sz_v2)
     book_sizes = {
         book_names[0]: sz_wide,
         book_names[1]: sz_surge,
@@ -652,6 +675,8 @@ def generate_day_lab_signals_and_ledger(
         book_names[4]: sz_wide,
         book_names[5]: sz_fast,
     }
+    if market == "US":
+        book_sizes["LAB_US_E1_SPY_PARK"] = sz_e1
     book_cands: Dict[str, List[dict]] = {bn: [] for bn in book_names}
 
     if market == "US":
@@ -819,6 +844,12 @@ def generate_day_lab_signals_and_ledger(
                     sc = 0.45 * float(ens_r[j]) + 0.35 * rs_v + 0.20 * min(1.0, vr_v / 2.5)
                     _push(5, sc, f"단기6일고속회전 · 거래량 {vr_v:.1f}x · 과열 {oh_v:.0f}")
 
+            # 6 (US ONLY): E1_SPY_PARK (64% Sniper S1 + Idle-Cash SPY Parking, 4.5y +224.1%)
+            if market == "US" and bool(us_chart[j]) and sz_e1 > 0.0:
+                if oh_v < float(LAB_SPECS["LAB_US_E1_SPY_PARK"]["overheat_block"]) and ai_p_pct > 0.0 and float(ens_r[j]) >= 0.70:
+                    sc_e1 = 0.55 * float(ens_r[j]) + 0.45 * rs_v
+                    _push(6, sc_e1, f"E1저격(SPY파킹) · AI상위 {100.0 - ai_r_pct:.0f}% · RS {rs_v*100:.0f}%")
+
         decision = "SCHEDULED_LAB" if pass_books else (block_reason or "WATCH_ONLY")
         n_info = (ctx.get("news_map") or {}).get(sym) if origin == "live_forward" else None
         ledger_entries.append({
@@ -957,7 +988,7 @@ def summarize_ledger(rows: List[dict]) -> dict:
 
 
 def _bars_today_dict(panel: MarketPanel, aux: dict, t: int) -> Dict[str, dict]:
-    return {
+    out = {
         sym: {
             "open": float(panel.open[t, j]),
             "high": float(panel.high[t, j]),
@@ -968,6 +999,16 @@ def _bars_today_dict(panel: MarketPanel, aux: dict, t: int) -> Dict[str, dict]:
         }
         for j, sym in enumerate(panel.symbols)
     }
+    if panel.market == "US" and "SPY" not in out and np.isfinite(panel.bench_close[t]) and float(panel.bench_close[t]) > 0.0:
+        out["SPY"] = {
+            "open": float(panel.bench_open[t]),
+            "high": float(panel.bench_high[t]),
+            "low": float(panel.bench_low[t]),
+            "close": float(panel.bench_close[t]),
+            "volume": max(1.0, float(panel.bench_volume[t]) if np.isfinite(panel.bench_volume[t]) else 1_000_000.0),
+            "ma20": None,
+        }
+    return out
 
 
 def _run_books_over_indices(

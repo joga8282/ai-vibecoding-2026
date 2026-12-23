@@ -2186,7 +2186,7 @@ class TestJevSwingStudy(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             lab_dir = Path(td) / "data-lab"
-            self.assertEqual(len(LAB_SPECS), 12)
+            self.assertEqual(len(LAB_SPECS), 13)
             wres = run_causal_warmup_baseline(
                 lab_dir=lab_dir,
                 warmup_days=20,
@@ -2657,6 +2657,73 @@ class TestJevSwingStudy(unittest.TestCase):
             self.assertIn("두산에너빌리티(034020)", txt)
             cmd_r = handle_authorized_command(12345, "private", "/morning", allowed_chat_id=12345)
             self.assertIsNotNone(cmd_r)
+
+    def test_macro_crisis_radar_spike_ratio_and_offline_safety(self):
+        from datetime import date
+        from macro_crisis_radar import _score_axis_spike, evaluate_crisis_radar_for_date
+        from telegram_cmd_bot import handle_authorized_command
+
+        # 1) Equal saturated baseline (RSS 100-cap scenario: 85 vs 85) MUST produce 0 false alarm!
+        spk_flat, sc_flat = _score_axis_spike(85, 85, recent_days=3, base_days=3)
+        self.assertAlmostEqual(spk_flat, 1.0, places=2)
+        self.assertEqual(sc_flat, 0.0)
+
+        # 2) Genuine sudden spike (25 vs 1) MUST trigger high crisis score (>=65)!
+        spk_hi, sc_hi = _score_axis_spike(25, 1, recent_days=3, base_days=3)
+        self.assertGreaterEqual(spk_hi, 4.0)
+        self.assertGreaterEqual(sc_hi, 65.0)
+
+        # 3) Offline fetcher returns clean neutral offline status without raising
+        off = evaluate_crisis_radar_for_date(as_of=date(2026, 12, 23), fetcher=lambda _u: None, include_vix_bonus=False)
+        self.assertFalse(off["online"])
+        self.assertEqual(off["crisis_score"], 0)
+        self.assertIn("오프라인", off["level"])
+
+        cmd_r = handle_authorized_command(12345, "private", "/crisis", allowed_chat_id=12345)
+        self.assertIsNotNone(cmd_r)
+
+    def test_us_e1_spy_parking_book_and_6state_recovery_pullback(self):
+        import numpy as np
+        from ai_ops import CHALLENGER_SPECS, step_challenger_book_one_day
+        from paper_swing import _init_book_state
+        from reversal_channel_test import compute_reversal_channel_state
+
+        # 1) E1 idle-cash SPY parking: day 1 parks cash in SPY; day 2 liquidates needed SPY to buy stock
+        spec_e1 = CHALLENGER_SPECS["CHAL_US_WIDE_TRAIL"]
+        self.assertEqual(spec_e1.get("idle_cash_park_symbol"), "SPY")
+        book = _init_book_state("CHAL_US_WIDE_TRAIL", spec_e1, "2026-12-18")
+        book["pending_buys"] = []
+        bars_d1 = {
+            "SPY": {"open": 500.0, "high": 502.0, "low": 499.0, "close": 500.0, "volume": 1e7, "ma20": 495.0},
+            "NVDA": {"open": 100.0, "high": 102.0, "low": 99.0, "close": 100.0, "volume": 1e7, "ma20": 98.0},
+        }
+        step_challenger_book_one_day(
+            book, "2026-12-21", bars_d1,
+            [{"symbol": "NVDA", "name": "NVDA", "last_close": 100.0, "score": 0.9}],
+            entry_size_mult=1.0, spec=spec_e1,
+        )
+        self.assertGreater(float(book.get("parked_shares") or 0.0), 35.0)
+        self.assertLess(float(book["cash"]), 50.0)
+
+        bars_d2 = {
+            "SPY": {"open": 505.0, "high": 506.0, "low": 504.0, "close": 505.0, "volume": 1e7, "ma20": 496.0},
+            "NVDA": {"open": 101.0, "high": 103.0, "low": 100.5, "close": 102.0, "volume": 1e7, "ma20": 98.5},
+        }
+        step_challenger_book_one_day(book, "2026-12-22", bars_d2, [], entry_size_mult=1.0, spec=spec_e1)
+        self.assertIn("NVDA", book["positions"])
+        self.assertGreater(float(book.get("parked_shares") or 0.0), 20.0)  # remaining ~2/3 stays in SPY!
+        self.assertGreater(float(book["equity"]), 20100.0)  # captured SPY +1% rise on idle cash!
+
+        # 2) 6-state RECOVERY_PULLBACK: 1-day mild dip right after UP_REVERSAL while holding MA20 != BEAR ban
+        n = 140
+        ds = [f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}" for i in range(n)]
+        cl = np.linspace(150.0, 100.0, n)
+        cl[-12:-1] = np.linspace(100.0, 114.0, 11)  # breakout above falling 60d channel ceiling!
+        cl[-1] = 107.0  # 1-day mild dip back inside 78~96% channel, still above rising MA20!
+        st = compute_reversal_channel_state(ds, cl, cl * 1.005, cl * 0.995)
+        self.assertEqual(st["states"][-2], "UP_REVERSAL")
+        self.assertEqual(st["states"][-1], "RECOVERY_PULLBACK")
+        self.assertNotEqual(st["regimes"][-1], "BEAR")
 
 
 if __name__ == "__main__":

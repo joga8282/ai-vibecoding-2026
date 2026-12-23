@@ -24,9 +24,11 @@ from __future__ import annotations
 import csv
 import json
 import sys
+import urllib.parse
+import urllib.request
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -252,14 +254,110 @@ def get_latest_four_index_snapshots(path: Path = INDICES_JSON) -> Dict[str, dict
     return out
 
 
+def refresh_indices_daily(
+    path: Path = INDICES_JSON,
+    now_utc: Optional[datetime] = None,
+    fetcher: Optional[Callable[[str], Optional[dict]]] = None,
+) -> dict:
+    """Safely append confirmed daily OHLCV bars for KOSPI, KOSDAQ, SP500(SPY), NASDAQ, QQQ."""
+    if not path.exists():
+        return {"ok": False, "error": "indices_daily.json not found"}
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    indices = doc.get("indices") or {}
+    now_dt = now_utc if now_utc is not None else datetime.now(KST)
+    et_tz = ZoneInfo("America/New_York")
+
+    def _default_fetch(yf_sym: str) -> Optional[dict]:
+        u = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(yf_sym)}?range=1mo&interval=1d"
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                return json.loads(r.read().decode("utf-8", errors="ignore"))
+        except Exception:
+            return None
+
+    fn = fetcher or _default_fetch
+    added_map: Dict[str, int] = {}
+
+    for key, info in indices.items():
+        yf_sym = str(info.get("yahoo_symbol") or "")
+        mkt = str(info.get("market") or "US")
+        if not yf_sym:
+            continue
+        tz = KST if mkt == "KR" else et_tz
+        now_local = now_dt.astimezone(tz)
+        # Only accept confirmed closed bars (strictly before today, or today after close cutoff)
+        cut_min = (15 * 60 + 35) if mkt == "KR" else (16 * 60 + 15)
+        allow_today = (now_local.hour * 60 + now_local.minute) >= cut_min
+        max_date = now_local.date().isoformat() if allow_today else (now_local.date().toordinal() - 1)
+        if isinstance(max_date, int):
+            from datetime import date as _date
+
+            max_date = _date.fromordinal(max_date).isoformat()
+
+        payload = fn(yf_sym)
+        if not payload:
+            added_map[key] = 0
+            continue
+        try:
+            res = (payload.get("chart") or {}).get("result")[0]
+            ts_list = res.get("timestamp") or []
+            q = (res.get("indicators") or {}).get("quote")[0]
+            opens, highs, lows, closes, vols = (
+                q.get("open") or [],
+                q.get("high") or [],
+                q.get("low") or [],
+                q.get("close") or [],
+                q.get("volume") or [],
+            )
+            bars = info.setdefault("bars", {})
+            added = 0
+            for i, ts in enumerate(ts_list):
+                if i >= len(closes) or closes[i] is None or float(closes[i]) <= 0:
+                    continue
+                d_str = datetime.fromtimestamp(int(ts), tz=tz).date().isoformat()
+                if d_str > max_date:
+                    continue
+                if d_str in bars:
+                    continue
+                o_v = float(opens[i]) if (i < len(opens) and opens[i] is not None) else float(closes[i])
+                h_v = float(highs[i]) if (i < len(highs) and highs[i] is not None) else float(closes[i])
+                l_v = float(lows[i]) if (i < len(lows) and lows[i] is not None) else float(closes[i])
+                v_v = float(vols[i]) if (i < len(vols) and vols[i] is not None) else 0.0
+                bars[d_str] = {
+                    "o": round(o_v, 4),
+                    "h": round(h_v, 4),
+                    "l": round(l_v, 4),
+                    "c": round(float(closes[i]), 4),
+                    "v": round(v_v, 1),
+                }
+                added += 1
+            ds_all = sorted(bars.keys())
+            info["n_days"] = len(ds_all)
+            if ds_all:
+                info["first_date"] = ds_all[0]
+                info["last_date"] = ds_all[-1]
+            added_map[key] = added
+        except Exception:
+            added_map[key] = 0
+
+    if sum(added_map.values()) > 0:
+        doc["updated_at_kst"] = now_dt.astimezone(KST).isoformat(timespec="seconds")
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    return {"ok": True, "added": added_map}
+
+
 def format_index_channel_telegram_lines(market: str, path: Path = INDICES_JSON) -> List[str]:
-    """Format concise Telegram lines showing 5-state Reversal-Aware Support/Resistance status for KR or US."""
+    """Format concise Telegram lines showing 6-state Reversal-Aware Support/Resistance status for KR or US."""
     raw = load_indices_daily(path)
     keys = ("KOSPI", "KOSDAQ") if market == "KR" else ("SP500", "NASDAQ")
     labels = {"KOSPI": "코스피", "KOSDAQ": "코스닥", "SP500": "S&P500", "NASDAQ": "나스닥"}
     st_ko = {
         "UP_REVERSAL": "🚀상승반전돌파",
         "DOWN_REVERSAL": "💥하락반전이탈",
+        "RECOVERY_PULLBACK": "🟡돌파후숨고르기",
         "TRAPPED_RESISTANCE": "🔴저항막힘",
         "HELD_SUPPORT": "🟢하단지지",
         "MID": "🟡중단",
@@ -267,7 +365,9 @@ def format_index_channel_telegram_lines(market: str, path: Path = INDICES_JSON) 
     act_ko = {
         ("BULL", "UP_REVERSAL"): "🚀 상승반전 돌파 → 추세 추종 매수 허용",
         ("BEAR", "DOWN_REVERSAL"): "💥 하락반전 이탈 → 신규 매수 전면 금지",
-        ("BEAR", "TRAPPED_RESISTANCE"): "🚫 하락 추세 상단 저항 막힘 → 매수 절대 금지 · 반등 현금화",
+        ("SIDEWAYS", "RECOVERY_PULLBACK"): "🟡 돌파 후 숨고르기(20선 지지) → 지수 추격 자제 · 주도주/바닥초입 선별 허용",
+        ("BULL", "RECOVERY_PULLBACK"): "🟢 상승장 돌파 후 숨고르기(20선 지지) → 주도주 눌림 분할 매수 허용",
+        ("BEAR", "TRAPPED_RESISTANCE"): "🚫 하락 추세 상단 저항 막힘(20선 하단) → 매수 절대 금지 · 반등 현금화",
         ("SIDEWAYS", "TRAPPED_RESISTANCE"): "⚠️ 횡보 상단 저항 막힘 → 돌파 안착 전 추격 자제",
         ("BULL", "TRAPPED_RESISTANCE"): "⚠️ 상승 상단 저항 근접 → 돌파 확인 후 진입",
         ("BULL", "HELD_SUPPORT"): "🔥 상승 하단 지지 확인 → 적극 매수 구간",
@@ -277,6 +377,8 @@ def format_index_channel_telegram_lines(market: str, path: Path = INDICES_JSON) 
     zone_badge_map = {
         ("BEAR", "DOWN_REVERSAL"): "🔴매매 금지권",
         ("BEAR", "TRAPPED_RESISTANCE"): "🔴매매 금지권",
+        ("SIDEWAYS", "RECOVERY_PULLBACK"): "🟡선별·종목장세",
+        ("BULL", "RECOVERY_PULLBACK"): "🟢매매 안정권",
         ("BULL", "HELD_SUPPORT"): "🟢매매 안정권",
         ("SIDEWAYS", "HELD_SUPPORT"): "🟢매매 안정권",
         ("BULL", "UP_REVERSAL"): "🟢매매 안정권",

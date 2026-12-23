@@ -332,6 +332,18 @@ def refresh_all_daily_context(
 ) -> dict:
     """One-shot safe refresh of Macro/WTI Oil + Latest KR/US Themes + Surge Radar & Breaking News."""
     m_res = refresh_macro_and_oil_daily(macro_path=macro_path, oil_path=oil_path)
+    try:
+        from index_channel_gate import refresh_indices_daily
+
+        idx_res = refresh_indices_daily()
+    except Exception as exc:
+        idx_res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    try:
+        from macro_crisis_radar import refresh_macro_crisis_radar
+
+        crisis_res = refresh_macro_crisis_radar()
+    except Exception as exc:
+        crisis_res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     t_res = refresh_latest_themes(theme_json_path=theme_json_path, incoming_dir=incoming_dir)
     s_res: Optional[dict] = None
     rot_res: Optional[dict] = None
@@ -359,6 +371,8 @@ def refresh_all_daily_context(
     return {
         "ok": True,
         "macro": m_res,
+        "indices": idx_res,
+        "crisis_radar": crisis_res,
         "themes": t_res,
         "surge_radar": s_res,
         "rotation_prelaunch": rot_res,

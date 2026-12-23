@@ -142,13 +142,19 @@ CHALLENGER_SPECS: Dict[str, dict] = {
     },
     "CHAL_US_WIDE_TRAIL": {
         "market": "US",
-        "kind": "core_satellite",
+        "kind": "swing",
         "champion_book": "US_M2_챔피언_RS돌파_집중3슬롯",
-        "style_tag": "미국 종합 #1 M6 핵심위성 (SPY 50% + 흑자 종가배팅 M1 50% · 갭<=4%)",
-        "core_symbol": "SPY",
-        "core_weight": 0.50,
-        "satellite_policy": asdict(POL_CONC_3),
-        "policy": asdict(POL_CONC_3),
+        "style_tag": "미국 균형 #1 E1 (유휴현금 SPY파킹 + S1 와이드저격 · SL8%/Tr15%/90일 · 4.5y +224.1%)",
+        "idle_cash_park_symbol": "SPY",
+        "policy": {
+            "name": "e1_s1_sl8_tr15_act12_h90",
+            "stop_loss_pct": 0.08,
+            "trailing_stop_pct": 0.15,
+            "trailing_activate_pct": 0.12,
+            "exit_below_ma20_after_days": None,
+            "max_hold_days": 90,
+            "max_positions": 3,
+        },
         "initial_cash": 20_000.0,
         "use_regime_v2": True,
         "filter_profitable": True,
@@ -299,12 +305,29 @@ def step_challenger_book_one_day(
         ):
             book["pending_sells"][sym] = "below_ma20"
 
-    # 3. Execute close-bet entries at day `t` CLOSE with gap/chase/overheat guards & cash buffer
+    # 3. Execute close-bet entries at day `t` CLOSE with gap/chase/overheat guards & cash buffer / idle SPY parking
+    park_sym = str(cfg_spec.get("idle_cash_park_symbol") or book.get("idle_cash_park_symbol") or "").strip()
+    if park_sym:
+        book.setdefault("idle_cash_park_symbol", park_sym)
+        book.setdefault("parked_shares", 0.0)
+        book.setdefault("parked_last_price", 0.0)
+
+    def _park_price() -> float:
+        if not park_sym:
+            return 0.0
+        if _tradable(park_sym):
+            px = float(bars_today[park_sym]["close"])
+            book["parked_last_price"] = px
+            return px
+        return float(book.get("parked_last_price") or 0.0)
+
     blocked_today: List[dict] = []
     max_pos = int(pol["max_positions"])
     eff_mult = float(entry_size_mult) * invest_cap
     if eff_mult > 0.0 and len(book["positions"]) < max_pos and book["pending_buys"]:
-        sat_eq = book["cash"] + sum(
+        p_px = _park_price()
+        parked_val = float(book.get("parked_shares") or 0.0) * p_px if park_sym else 0.0
+        sat_eq = book["cash"] + parked_val + sum(
             p["shares"] * float(bars_today[s]["close"] if _tradable(s) else p["entry_price"])
             for s, p in book["positions"].items()
         )
@@ -337,6 +360,16 @@ def step_challenger_book_one_day(
                     blocked_today.append({"symbol": sym, "name": cand.get("name", sym), "reason": f"당일 과열 차단 ({float(oh_v):.1f}점)"})
                     continue
 
+            # Liquidate only needed parked ETF shares (e.g. SPY) to fund this sniper slot
+            if park_sym and book["cash"] < slot_budget and float(book.get("parked_shares") or 0.0) > 0.0 and _tradable(park_sym):
+                p_fill = float(bars_today[park_sym]["close"]) * (1.0 - slip)
+                net_per_sh = p_fill * (1.0 - sell_fee)
+                need = slot_budget - book["cash"]
+                sell_sh = min(float(book["parked_shares"]), need / max(net_per_sh, 1e-9))
+                if sell_sh > 1e-6:
+                    book["parked_shares"] = max(0.0, float(book["parked_shares"]) - sell_sh)
+                    book["cash"] = float(book["cash"] + sell_sh * net_per_sh)
+
             avail_cash = max(0.0, book["cash"] - min_cash_keep)
             if avail_cash <= 0.0:
                 break
@@ -365,8 +398,26 @@ def step_challenger_book_one_day(
                 "entry_mode": "close_bet",
             }
 
+    # 3b. Park any remaining idle cash into ETF (e.g. SPY for E1) with daily 0.20%/252 expense drag
+    if park_sym and _tradable(park_sym):
+        p_raw = float(bars_today[park_sym]["close"])
+        book["parked_last_price"] = p_raw
+        if book["cash"] > 50.0 and p_raw > 0.0:
+            p_unit = p_raw * (1.0 + slip) * (1.0 + buy_fee)
+            add_sh = book["cash"] / p_unit
+            book["parked_shares"] = float(book.get("parked_shares") or 0.0) + add_sh
+            book["cash"] = 0.0
+        if float(book.get("parked_shares") or 0.0) > 0.0:
+            book["parked_shares"] = float(book["parked_shares"]) * (1.0 - 0.0020 / 252.0)
+
     # 4. EOD mark-to-market
     eod_eq = book["cash"]
+    if park_sym and float(book.get("parked_shares") or 0.0) > 0.0:
+        p_val = float(book["parked_shares"]) * _park_price()
+        book["parked_value"] = round(p_val, 2)
+        eod_eq += p_val
+    elif park_sym:
+        book["parked_value"] = 0.0
     if book["kind"] == "core_satellite" and book.get("core_shares", 0) > 0:
         csym = book["core_symbol"]
         cpx = float(bars_today[csym]["close"]) if _tradable(csym) else float(book["core_entry_price"])

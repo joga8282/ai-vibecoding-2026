@@ -143,3 +143,7 @@
   - `scripts/jev_swing/refresh_daily_context.py`, `scripts/jev_swing/run_daily_catchup.py`(`08:30 kr_pre` 직전 자동 갱신), `scripts/jev_swing/telegram_cmd_bot.py`(`kr_pre` 카드 3/3 + `/morning` 명령 + 토스 버튼 자동 연동), `scripts/jev_swing/pick_tracker.py`(`MORNING_BRIDGE` 1달 적중률 추적 연동), `scripts/jev_swing/test_swing_study.py` (**46/46 통과, `1.670s`**). PAPER 전용 유지.
 - **2026-12-23 16:31 KST — 아침·오후 카드 `1/3`·`1/4` 지수 단기(20일) 지지/저항 · 추세(60일) 하단/상단 · 종합 매매 안정권/금지권 명시:**
   - `scripts/jev_swing/index_channel_gate.py`, `scripts/jev_swing/telegram_cmd_bot.py`: 전 슬롯 카드 1 최상단에 `종합 구간: 🟢 매매 안정권 / 🟡 선별·분할권 / 🔴 매매 금지권` 및 지수별 `단기(20일) 지지↔저항 | 추세(60일) 하단↔상단` 추가(거시·지수 모순 해소). 단위 테스트 **46/46 통과 (`1.811s`)**. PAPER 전용 유지.
+- **2026-12-23 18:05 KST — 3종 패키지 통합 탑재 (글로벌 위기 레이더 + 미국 `E1` SPY파킹 + 한국 6상태 종목장세·4대지수 자동갱신):**
+  - `scripts/jev_swing/macro_crisis_radar.py` (신규): 4대 블랙스완 축(전쟁·팬데믹·은행·오일) 동일 3일 창 급증배수 기반 `0~100점` 사전경고 레이더(`/crisis` + 카드 1). 블라인드 재현 5/5 통과(`2020 코로나 3주전 76점` · `2022 전쟁 2일전 44점` · `2023 SVB 85점` · 평온장 `6~8점`).
+  - `scripts/jev_swing/ai_ops.py`, `scripts/jev_swing/data_lab.py`: `idle_cash_park_symbol="SPY"` 지원 추가 및 `CHAL_US_WIDE_TRAIL`·`LAB_US_E1_SPY_PARK`(총 13계좌)에 미국 `E1(SPY파킹+S1, 4.5y +224.1%)` 탑재.
+  - `scripts/jev_swing/reversal_channel_test.py`, `scripts/jev_swing/index_channel_gate.py`, `scripts/jev_swing/refresh_daily_context.py`, `scripts/jev_swing/telegram_cmd_bot.py`: 6상태 `RECOVERY_PULLBACK(🟡선별·종목장세)` + `refresh_indices_daily()` 자동갱신 + 단위 테스트 **48/48 통과 (`1.707s`)**. PAPER 전용 유지.
