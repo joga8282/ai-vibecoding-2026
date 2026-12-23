@@ -41,3 +41,8 @@
 
 ### 2026-12-22 텔레그램 3~4블록 짧은 카드 분리 및 한·미 장마감 일일 모의투자 결과 보고 연동
 - `telegram_cmd_bot.py`에 `format_market_brief_blocks`·`format_paper_close_report_card`·`/paper` 추가; `kr_close`(16:00 KST) 및 `us_morning`(07:30 KST) 마감 후 각 4개 짧은 카드로 자동 분할 전송(4/4 모의투자 마감 보고 포함). 단위 테스트 **41/41 통과**. PAPER 전용 유지.
+
+
+### 2026-12-23 급등초입 스캐너·`Data-Lab` `E4` 보강 및 무료 속보 뉴스·OpenDART 공시 점수화·악재 차단 통합
+- `news_catalyst.py` 신설 + `earnings_surge_top_study.py`(`refresh_latest_surge_radar` · `E4`/단기테마열기·거래량신선도 랭킹) · `data_lab.py`(`E4` 2차 발사봉 & `live_forward` 뉴스 기록) · `refresh_daily_context.py`(일일 자동 재스캔) · `telegram_cmd_bot.py`(속보 헤드라인·악재차단) 통합.
+- 실데이터 재스캔 검증: 한국 `#1 두산에너빌리티(034020, 🟢호재 +10 · 체코 원전 속보)` · `#2 현대건설` · `#3 한화오션`, 미국 `#1 ARM(🔥강한호재 +30)` 포착 확인. 단위 테스트 **42/42 통과**. PAPER 전용 유지.

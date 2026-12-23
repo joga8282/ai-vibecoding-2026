@@ -365,7 +365,13 @@ def load_surge_radar_lines(
     if cands or bench:
         out.append("ℹ️ 산업전망↑(높을수록 주도업종) · 꼭지위험↓(🟢<40 초입/여력 · 🟡40~64 절반익절 · 🔴65+ 종료경고)")
     if cands:
-        for c in cands[:top_n]:
+        shown = 0
+        for c in cands:
+            if shown >= top_n:
+                break
+            if c.get("bad_news_block"):
+                continue
+            shown += 1
             px_s = _fmt_price(float(c["close"]), market)
             sl_s = _fmt_price(float(c["stop_loss"]), market)
             py = c.get("profit_yoy_pct")
@@ -384,10 +390,22 @@ def load_surge_radar_lines(
             else:
                 top_lbl = f"🟢{ts:.0f}점(초입·여력)"
             eng_lbl = _fmt_engine_label(c.get("engines", ""))
-            out.append(
-                f"• {_fmt_stock_label(c['name'], c['symbol'])} {px_s} [{eng_lbl} · {c['sector']} · 산업전망 {c['sector_score']:.0f}점]"
+            eff_sc = float(c.get("eff_sector_score") or c.get("sector_score") or 0.0)
+            sec_lbl = (
+                f"테마열기 {eff_sc:.0f}점"
+                if (float(c.get("short_theme_heat") or 0.0) > float(c.get("sector_score") or 0.0))
+                else f"산업전망 {c['sector_score']:.0f}점"
             )
-            out.append(f"  → 실적 {earn_str} · 손절 {sl_s} · 꼭지위험 {top_lbl}")
+            out.append(
+                f"• {_fmt_stock_label(c['name'], c['symbol'])} {px_s} [{eng_lbl} · {c['sector']} · {sec_lbl}]"
+            )
+            n_sc = int(c.get("news_score") or 0)
+            n_lbl = str(c.get("news_label") or "")
+            n_hl = str(c.get("news_headline") or "").strip()
+            news_bit = f" · 📰 {n_lbl}({n_sc:+d})" if (n_lbl and n_sc != 0) else ""
+            out.append(f"  → 실적 {earn_str} · 손절 {sl_s} · 꼭지위험 {top_lbl}{news_bit}")
+            if n_hl and n_sc >= 8:
+                out.append(f"  ↳ 속보: {n_hl[:58]}")
     if bench:
         out.append("  [주요 급등주 파동·꼭지 진단]")
         for b in bench[:5]:

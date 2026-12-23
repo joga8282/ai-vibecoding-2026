@@ -328,11 +328,20 @@ def refresh_all_daily_context(
     oil_path: Path = OIL_WTI_PATH,
     theme_json_path: Path = THEME_JSON_PATH,
     incoming_dir: Path = CHAMP_INCOMING_DIR,
+    refresh_surge_radar: bool = True,
 ) -> dict:
-    """One-shot safe refresh of Macro/WTI Oil + Latest KR/US Themes for daily catchup."""
+    """One-shot safe refresh of Macro/WTI Oil + Latest KR/US Themes + Surge Radar & Breaking News."""
     m_res = refresh_macro_and_oil_daily(macro_path=macro_path, oil_path=oil_path)
     t_res = refresh_latest_themes(theme_json_path=theme_json_path, incoming_dir=incoming_dir)
-    return {"ok": True, "macro": m_res, "themes": t_res}
+    s_res: Optional[dict] = None
+    if refresh_surge_radar:
+        try:
+            from earnings_surge_top_study import refresh_latest_surge_radar
+
+            s_res = refresh_latest_surge_radar(with_news=True, incoming_dir=incoming_dir)
+        except Exception as exc:
+            s_res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    return {"ok": True, "macro": m_res, "themes": t_res, "surge_radar": s_res}
 
 
 if __name__ == "__main__":

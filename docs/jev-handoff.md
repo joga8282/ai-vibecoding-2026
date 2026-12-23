@@ -101,3 +101,16 @@
     - `[1/N 오늘 결론]`(5상태 종합지수 경보·거시위험·매수권) → `[2/N 매수권 & 최선호 TOP 3]` → `[3/N 급등초입 & 주도테마]`
     - **장마감 슬롯(`kr_close` 16:00 KST 한국장 마감 후 · `us_morning` 07:30 KST 미국장 마감 후)에는 `[4/4 모의투자 마감 보고]` 카드 자동 추가** (본진 챔피언 · AI 도전자 · `Data-Lab` 6계좌 1달 진척도 · 오늘 진입/청산 · 전수 판정 원장 누적).
   - 검증: 단위 테스트 **41/41 통과(`2.073s`)**, 실전 텔레그램 한·미 각 4블록 발송 확인. PAPER 전용 유지.
+
+
+### 2026-12-23 1단계(급등초입 스캐너·`Data-Lab` `E4`·일일 자동 재스캔) + 2단계(무료 속보 뉴스·OpenDART 공시 점수화 & 악재 차단) 통합 완료
+- 추가·수정 파일:
+  - `scripts/jev_swing/news_catalyst.py` (신규): 한국 Google News RSS + OpenDART 최근 7일 공시(`list.json`) · 미국 Yahoo Finance/Google News RSS 기반 72시간 속보 수집기, 감사 가능한 키워드 점수화(`-30 ~ +30`) 및 치명적 악재(`유상증자·전환사채·감사의견거절·횡령/배임·투자경고·SEC fraud·bankruptcy` 등) 자동 차단(`bad_news_block=True`). 오프라인 안전 폴백 및 `macro-v3/news_catalyst_latest.json` 캐시 저장.
+  - `scripts/jev_swing/earnings_surge_top_study.py`: 한국 `G5` 백테스트 1위 원칙 반영(`E4`·실적가속·단기주도테마 종목의 중기 `sec_sc < 48` 하드 컷 해제), `단기 20일 테마열기 + 최근 3일 거래량 폭발 신선도 + 실적가속 + 저꼭지위험 + 속보점수` 복합 랭킹, 고속 일일 재스캔 `refresh_latest_surge_radar(with_news=True)` 신설.
+  - `scripts/jev_swing/data_lab.py`: `E4`에 20일선 안착 후 거래량 `1.4배↑` 발사봉 조건 추가 및 `live_forward` 전수 판정 원장에 `news_score`/`bad_news_block` 자동 기록(과거 워밍업에는 미부착해 미래정보 누수 차단).
+  - `scripts/jev_swing/refresh_daily_context.py`: `refresh_all_daily_context()`에 `refresh_latest_surge_radar(with_news=True)` 자동 연동(`16:00` 마감·`08:30` 장전 자동 갱신).
+  - `scripts/jev_swing/telegram_cmd_bot.py`: 카드 `3/3`·`3/4`에 `bad_news_block` 자동 제외, `테마열기` 표시, `📰 호재/강한호재` 점수 및 속보 1줄 헤드라인 표시 연동.
+  - `scripts/jev_swing/test_swing_study.py`: `test_news_catalyst_scoring_bad_news_block_and_surge_radar_display` 추가 (42/42 통과).
+- 실전 검증(`earnings_surge_top_study.py --refresh-radar`, `BypassSandbox: true`, 15초):
+  - **🇰🇷 한국 급등초입 `#1`: `두산에너빌리티(034020)` (`106.96점` · `E4` · `테마열기 87점` · 이익 `+98%` · 꼭지 `🟢23점` · `📰 🟢호재(+10)` `"실트론 인수·체코 원전 재편···두산, ‘수주·공급망’ 새 판 열린다"`)**, `#2 현대건설(000720)`, `#3 한화오션(042660)` 포착 확인!
+  - **🇺🇸 미국 급등초입 `#1`: `ARM` (`117.88점` · `📰 🔥강한호재(+30)`), `#2 MCHP`, `#3 APP`, `#5 VST (`🔥강한호재 +30 · Amazon Nuclear Power`)** 포착 확인! PAPER 전용 유지.

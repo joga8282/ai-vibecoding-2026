@@ -814,6 +814,44 @@ def diagnose_benchmark_top_status(
     return rows
 
 
+def _load_short_theme_heat_lookup(market: str) -> Dict[str, float]:
+    """Load latest 20-day theme heat scores from `theme_study.json` keyed by theme keyword tokens."""
+    tp = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "20261220-theme-v1" / "theme_study.json"
+    if not tp.exists():
+        return {}
+    try:
+        doc = json.loads(tp.read_text(encoding="utf-8"))
+        snap = (doc.get("latest_themes") or {}).get(market) or {}
+        out: Dict[str, float] = {}
+        for item in (snap.get("themes") or []):
+            tname = str(item.get("theme") or "")
+            heat = float(item.get("heat_score") or 0.0)
+            if not tname:
+                continue
+            out[tname] = max(out.get(tname, 0.0), heat)
+            for tok in tname.replace("/", "·").replace(" ", "·").split("·"):
+                tok = tok.strip()
+                if len(tok) >= 2:
+                    out[tok] = max(out.get(tok, 0.0), heat)
+        return out
+    except Exception:
+        return {}
+
+
+def _match_short_theme_heat(sector_name: str, theme_heat_map: Dict[str, float]) -> float:
+    if not theme_heat_map or not sector_name:
+        return 0.0
+    best = float(theme_heat_map.get(sector_name, 0.0))
+    for tok in sector_name.replace("/", "·").replace(" ", "·").split("·"):
+        tok = tok.strip()
+        if len(tok) >= 2:
+            best = max(best, float(theme_heat_map.get(tok, 0.0)))
+            for k, v in theme_heat_map.items():
+                if tok in k or k in tok:
+                    best = max(best, float(v))
+    return best
+
+
 def scan_earnings_improving_candidates(
     panel: MarketPanel,
     meta: Dict[str, dict],
@@ -825,11 +863,15 @@ def scan_earnings_improving_candidates(
     top_ctx: Dict[str, np.ndarray],
     trade_mask: np.ndarray,
     lookback_days: int = 12,
+    news_map: Optional[Dict[str, dict]] = None,
 ) -> List[dict]:
-    """Latest (2026-12-18) strict Profitable + Earnings-Improving Early-Surge Candidates."""
+    """Latest strict Profitable + Earnings-Improving Early-Surge Candidates (supports hot-theme E4 turnarounds + news)."""
     T, N = panel.close.shape
     t_last = T - 1
+    theme_heat_map = _load_short_theme_heat_lookup(panel.market)
+    vol_ma20 = _rolling_mean(panel.volume, 20)
     out: List[dict] = []
+
     for si in range(N):
         if not trade_mask[si]:
             continue
@@ -837,16 +879,12 @@ def scan_earnings_improving_candidates(
         if earn_panel["improving"][t_last, si] < 0.5:
             continue
         # STRICT ANTI-CHASE / KRX INVESTMENT-WARNING GUARD:
-        # Block stocks in KRX 투자경고 vertical-spike zone (5d>=+50%, 15d>=+70%, 15d H/L>=+95%)
-        # OR already up > +35% over the past 21 trading days (no longer "early stage"!)
         if bool(top_ctx.get("krx_warning_risk", np.zeros((T, N), dtype=bool))[t_last, si]):
             continue
         r21_now = float(top_ctx.get("ret_21d", np.full((T, N), np.nan))[t_last, si])
         if np.isfinite(r21_now) and r21_now > 0.35:
             continue
-        sec_sc = float(sctx["sym_sector_score"][t_last, si])
-        if sec_sc < 48.0:
-            continue
+
         hit_t = None
         hit_engs: List[str] = []
         for t in range(t_last, max(t_last - lookback_days, 0), -1):
@@ -857,12 +895,44 @@ def scan_earnings_improving_candidates(
                 break
         if hit_t is None:
             continue
+
         sym = panel.symbols[si]
+        sec_name = sector_map[sym]
+        sec_sc = float(sctx["sym_sector_score"][t_last, si])
+        short_heat = _match_short_theme_heat(sec_name, theme_heat_map)
+        eff_sec = max(sec_sc, short_heat)
+        is_accel = bool(earn_panel["accelerating"][t_last, si] > 0.5)
+        has_e4 = "E4" in hit_engs
+
+        # Verified KR G5 rule (+259.2% #1): never hard-cut KR E4 turnarounds or accelerating/hot-theme leaders
+        # just because 60-120d medium-term sector score lags behind a fresh 20d theme launch!
+        if panel.market == "KR":
+            if eff_sec < 48.0 and not (has_e4 and is_accel):
+                continue
+        else:
+            if eff_sec < 45.0 and not (has_e4 and is_accel):
+                continue
+
         cl = float(panel.close[t_last, si])
         sig_cl = float(panel.close[hit_t, si])
-        # Block stale signals that already surged > +15% AFTER the signal fired
         if sig_cl > 0 and (cl / sig_cl - 1.0) > 0.15:
             continue
+
+        # Freshness + recent 3-day volume surge ratio
+        prev_c = float(panel.close[t_last - 1, si]) if t_last > 0 else cl
+        ret_1d = (cl / prev_c - 1.0) if prev_c > 0 else 0.0
+        vr_slice = [
+            float(panel.volume[k, si]) / max(float(vol_ma20[k, si]), 1.0)
+            for k in range(max(0, t_last - 2), t_last + 1)
+            if np.isfinite(panel.volume[k, si]) and np.isfinite(vol_ma20[k, si]) and vol_ma20[k, si] > 0
+        ]
+        vr_3d = max(vr_slice) if vr_slice else 1.0
+        fresh_bonus = 0.0
+        if (t_last - hit_t) <= 2:
+            fresh_bonus += 10.0
+        if vr_3d >= 1.35 and ret_1d > 0.01:
+            fresh_bonus += min(25.0, (vr_3d - 1.0) * 18.0 + ret_1d * 250.0)
+
         ref_lo = float(eng["m0_low"][hit_t, si]) if np.isfinite(eng["m0_low"][hit_t, si]) else cl * 0.88
         sl_p = max(cl * 0.85, min(cl * 0.93, ref_lo * 0.97))
         py = float(earn_panel["profit_yoy"][t_last, si]) * 100.0 if np.isfinite(earn_panel["profit_yoy"][t_last, si]) else None
@@ -870,19 +940,38 @@ def scan_earnings_improving_candidates(
         pbr = float(fund_panel.get("pbr", np.full((T, N), np.nan))[t_last, si])
         roe = float(fund_panel.get("roe", np.full((T, N), np.nan))[t_last, si])
         ts = float(top_ctx["top_score"][t_last, si])
+
+        n_info = (news_map or {}).get(sym) or {}
+        if n_info.get("bad_news_block"):
+            continue
+        news_sc = int(n_info.get("news_score") or 0)
+
+        earn_pts = (18.0 if is_accel else 6.0) + min(15.0, max(0.0, (py or 0.0) / 10.0))
+        low_top_pts = max(0.0, (100.0 - ts) * 0.20)
+        radar_sc = round(0.35 * eff_sec + fresh_bonus + earn_pts + low_top_pts + 0.5 * news_sc, 2)
+
         out.append({
             "market": panel.market, "symbol": sym, "name": str((meta.get(sym) or {}).get("name") or sym),
-            "sector": sector_map[sym], "sector_score": round(sec_sc, 1),
+            "sector": sec_name, "sector_score": round(sec_sc, 1),
+            "short_theme_heat": round(short_heat, 1),
+            "eff_sector_score": round(eff_sec, 1),
             "engines": "+".join(hit_engs), "signal_date": panel.dates[hit_t],
             "close": round(cl, 2), "stop_loss": round(sl_p, 2),
+            "vol_ratio_3d": round(vr_3d, 2),
+            "ret_1d_pct": round(ret_1d * 100.0, 2),
             "profit_yoy_pct": round(py, 1) if py is not None else None,
             "rev_yoy_pct": round(ry, 1) if ry is not None else None,
-            "accelerating": bool(earn_panel["accelerating"][t_last, si] > 0.5),
+            "accelerating": is_accel,
             "pbr": round(pbr, 2) if np.isfinite(pbr) else None,
             "roe_pct": round(roe * 100.0, 1) if np.isfinite(roe) else None,
             "top_score": round(ts, 1),
+            "news_score": news_sc,
+            "news_label": str(n_info.get("catalyst_label") or ""),
+            "news_headline": str(n_info.get("top_headline") or ""),
+            "bad_news_block": False,
+            "radar_score": radar_sc,
         })
-    out.sort(key=lambda x: (1 if x["accelerating"] else 0, x["sector_score"], x["profit_yoy_pct"] or 0.0), reverse=True)
+    out.sort(key=lambda x: (x["radar_score"], x["eff_sector_score"], x["profit_yoy_pct"] or 0.0), reverse=True)
     return out[:20]
 
 
@@ -1162,7 +1251,98 @@ def _write_markdown(study: dict, out_md: Path) -> None:
     out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def refresh_latest_surge_radar(
+    with_news: bool = True,
+    incoming_dir: Optional[Path] = None,
+    out_json: Optional[Path] = None,
+) -> dict:
+    """Fast (~3-5s) daily refresh of KR & US surge radar candidates, top-risk diagnosis, and live breaking news."""
+    from champion_paper import CHAMP_INCOMING_DIR, _load_incoming_updates
+    from paper_swing import append_daily_bars_to_panel
+
+    inc_dir = incoming_dir if incoming_dir is not None else CHAMP_INCOMING_DIR
+    target_json = out_json if out_json is not None else (OUT_STUDY_DIR / "earnings_top_study.json")
+    existing = json.loads(target_json.read_text(encoding="utf-8")) if target_json.exists() else {"markets": {}}
+
+    kr_panel, kr_meta = load_expanded_kr_panel()
+    us_panel, us_meta = load_expanded_us_panel()
+    if inc_dir and inc_dir.exists():
+        try:
+            inc_kr = _load_incoming_updates("KR", kr_panel.dates[-1], inc_dir)
+            if inc_kr:
+                kr_panel = append_daily_bars_to_panel(kr_panel, inc_kr)
+        except Exception:
+            pass
+        try:
+            inc_us = _load_incoming_updates("US", us_panel.dates[-1], inc_dir)
+            if inc_us:
+                us_panel = append_daily_bars_to_panel(us_panel, inc_us)
+        except Exception:
+            pass
+
+    kr_raw_f = load_fundamentals("KR")
+    us_raw_f = load_fundamentals("US")
+    kr_fp = build_causal_fundamental_panel(kr_panel, kr_raw_f)
+    us_fp = build_causal_fundamental_panel(us_panel, us_raw_f)
+    kr_earn = build_causal_earnings_improvement_panel(kr_panel, kr_raw_f)
+    us_earn = build_causal_earnings_improvement_panel(us_panel, us_raw_f)
+
+    kr_smap = build_sector_map("KR", kr_panel.symbols, kr_meta)
+    us_smap = build_sector_map("US", us_panel.symbols, us_meta)
+    kr_sctx = compute_causal_sector_outlook(kr_panel, kr_smap, kr_fp)
+    us_sctx = compute_causal_sector_outlook(us_panel, us_smap, us_fp)
+    kr_eng = build_four_surge_engines(kr_panel, kr_sctx, kr_fp)
+    us_eng = build_four_surge_engines(us_panel, us_sctx, us_fp)
+    kr_top = compute_causal_top_exhaustion_score(kr_panel, kr_earn, kr_fp)
+    us_top = compute_causal_top_exhaustion_score(us_panel, us_earn, us_fp)
+
+    kr_mask = np.array([kr_meta[s]["tier"] in ("대형우량주", "중형주") for s in kr_panel.symbols], dtype=bool)
+    us_mask = np.ones(len(us_panel.symbols), dtype=bool)
+
+    news_summary: Dict[str, dict] = {}
+    for mkt, panel, meta, smap, sctx, eng, earn, fp, top, tmask in [
+        ("KR", kr_panel, kr_meta, kr_smap, kr_sctx, kr_eng, kr_earn, kr_fp, kr_top, kr_mask),
+        ("US", us_panel, us_meta, us_smap, us_sctx, us_eng, us_earn, us_fp, us_top, us_mask),
+    ]:
+        pre_cands = scan_earnings_improving_candidates(panel, meta, smap, sctx, eng, earn, fp, top, tmask, news_map=None)
+        nmap: Dict[str, dict] = {}
+        blocked_bad: List[dict] = []
+        if with_news and pre_cands:
+            try:
+                from news_catalyst import scan_candidates_news
+
+                nmap = scan_candidates_news(pre_cands, mkt, max_items=15)
+                blocked_bad = [
+                    {"symbol": s, "name": v.get("name", s), "headline": v.get("top_headline", "")}
+                    for s, v in nmap.items()
+                    if v.get("bad_news_block")
+                ]
+            except Exception:
+                nmap = {}
+        final_cands = scan_earnings_improving_candidates(panel, meta, smap, sctx, eng, earn, fp, top, tmask, news_map=nmap)
+        existing.setdefault("markets", {}).setdefault(mkt, {})["candidates"] = final_cands
+        existing["markets"][mkt]["blocked_bad_news"] = blocked_bad
+        existing["markets"][mkt]["as_of_date"] = panel.dates[-1]
+        news_summary[mkt] = {"n_candidates": len(final_cands), "n_news_checked": len(nmap), "n_bad_blocked": len(blocked_bad), "as_of": panel.dates[-1]}
+
+    existing["as_of_date"] = kr_panel.dates[-1]
+    existing["generated_at_kst"] = datetime.now(KST).isoformat(timespec="seconds")
+    existing["benchmark_top_status"] = diagnose_benchmark_top_status(
+        kr_panel, kr_meta, kr_top, kr_earn, kr_sctx, us_panel, us_meta, us_top, us_earn, us_sctx
+    )
+
+    target_json.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target_json.with_suffix(".tmp")
+    tmp.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(target_json)
+    return {"ok": True, "as_of_date": kr_panel.dates[-1], "markets": news_summary}
+
+
 if __name__ == "__main__":
+    if "--refresh-radar" in sys.argv:
+        res = refresh_latest_surge_radar(with_news=("--no-news" not in sys.argv))
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        sys.exit(0)
     st = run_study()
     for mkt in ("KR", "US"):
         m = st["markets"][mkt]

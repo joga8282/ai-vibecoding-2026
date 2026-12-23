@@ -2296,6 +2296,87 @@ class TestJevSwingStudy(unittest.TestCase):
             self.assertIn("모의투자 마감 보고 · 한국장", rep)
             self.assertIn("모의투자 마감 보고 · 미국장", rep)
 
+    def test_news_catalyst_scoring_bad_news_block_and_surge_radar_display(self):
+        import json
+        import tempfile
+        from datetime import datetime, timezone
+        from news_catalyst import parse_rss_items, score_news_items
+        from telegram_cmd_bot import load_surge_radar_lines
+
+        # 1. Critical KR bad news -> strict bad_news_block
+        bad_res = score_news_items(
+            [{"title": "[공시] 주요사항보고서(유상증자 결정)", "source": "dart"}],
+            market="KR",
+        )
+        self.assertTrue(bad_res["bad_news_block"])
+        self.assertLessEqual(bad_res["news_score"], -25)
+        self.assertEqual(bad_res["catalyst_label"], "🚫악재차단")
+
+        # 2. Strong KR catalyst -> positive score + headline
+        good_res = score_news_items(
+            [{"title": "체코 원전 대형 수주 및 공급계약 체결", "source": "rss"}],
+            market="KR",
+        )
+        self.assertFalse(good_res["bad_news_block"])
+        self.assertGreaterEqual(good_res["news_score"], 10)
+        self.assertIn("호재", good_res["catalyst_label"])
+
+        # 3. US critical bad vs good catalyst
+        us_bad = score_news_items([{"title": "Company faces SEC investigation over accounting fraud", "source": "rss"}], market="US")
+        self.assertTrue(us_bad["bad_news_block"])
+        us_good = score_news_items([{"title": "Stock surges on major contract and raises guidance", "source": "rss"}], market="US")
+        self.assertFalse(us_good["bad_news_block"])
+        self.assertGreaterEqual(us_good["news_score"], 10)
+
+        # 4. RSS XML parser respects 72h freshness window
+        now_u = datetime(2026, 12, 23, 1, 0, tzinfo=timezone.utc)
+        xml = (
+            "<rss><channel>"
+            "<item><title>Fresh Nuclear Power Contract Deal - News</title><pubDate>Tue, 22 Dec 2026 20:00:00 GMT</pubDate></item>"
+            "<item><title>Old Stale Article - News</title><pubDate>Tue, 10 Dec 2026 10:00:00 GMT</pubDate></item>"
+            "</channel></rss>"
+        )
+        parsed = parse_rss_items(xml, max_age_hours=72.0, now_utc=now_u)
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["title"], "Fresh Nuclear Power Contract Deal")
+
+        # 5. Telegram load_surge_radar_lines hides bad_news_block & shows catalyst headline
+        with tempfile.TemporaryDirectory() as td:
+            sp = Path(td) / "earnings_top_study.json"
+            sp.write_text(
+                json.dumps({
+                    "as_of_date": "2026-12-22",
+                    "markets": {
+                        "KR": {
+                            "candidates": [
+                                {
+                                    "name": "악재종목", "symbol": "999999", "sector": "기타", "sector_score": 80.0,
+                                    "engines": "E4", "close": 10000.0, "stop_loss": 8500.0, "profit_yoy_pct": 50.0,
+                                    "top_score": 10.0, "bad_news_block": True, "news_score": -30, "news_label": "🚫악재차단",
+                                },
+                                {
+                                    "name": "두산에너빌리티", "symbol": "034020", "sector": "전력·원전·신재생",
+                                    "sector_score": 36.9, "short_theme_heat": 86.8, "eff_sector_score": 86.8,
+                                    "engines": "E4", "close": 51200.0, "stop_loss": 43520.0,
+                                    "profit_yoy_pct": 97.5, "rev_yoy_pct": 10.1, "top_score": 23.0,
+                                    "bad_news_block": False, "news_score": 10, "news_label": "🟢호재",
+                                    "news_headline": "체코 원전 재편 두산 수주 새 판 열린다",
+                                },
+                            ]
+                        }
+                    },
+                    "benchmark_top_status": [],
+                }),
+                encoding="utf-8",
+            )
+            _, lines = load_surge_radar_lines("KR", surge_json_path=sp, top_n=3)
+            joined = "\n".join(lines)
+            self.assertNotIn("악재종목", joined)
+            self.assertIn("두산에너빌리티", joined)
+            self.assertIn("테마열기 87점", joined)
+            self.assertIn("📰 🟢호재(+10)", joined)
+            self.assertIn("체코 원전 재편", joined)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -417,11 +417,15 @@ def _compute_causal_engines(panel: MarketPanel, aux: dict) -> Dict[str, np.ndarr
         & np.isfinite(ma120) & (c > ma120)
         & (vol_r >= 1.35) & (ret_1d > 0.01)
     )
+    # Deep drawdown reversal (down >= 30% from 52w high, reclaiming MA20 OR launching with >=1.4x volume after MA20 settle!)
     dd52 = c / np.where(h252 > 0, h252, np.nan) - 1.0
     e4 = (
         np.isfinite(dd52) & (dd52 <= -0.30) & (dd52 >= -0.78)
-        & np.isfinite(ma20) & (c > ma20) & (prev_c <= ma20 * 1.01)
-        & (vol_r >= 1.40) & (ret_1d > 0.015)
+        & np.isfinite(ma20) & (c > ma20)
+        & (
+            ((prev_c <= ma20 * 1.01) & (vol_r >= 1.40) & (ret_1d > 0.015))
+            | ((c <= ma20 * 1.16) & (vol_r >= 1.40) & (ret_1d >= 0.025))
+        )
     )
 
     # All-universe 20d breakout momentum (strictly causal <= t)
@@ -499,6 +503,13 @@ def precompute_market_lab_context(
 
     b10, b20 = _try_load_ai_boosters(panel.market) if use_ai_boosters else (None, None)
     theme_map = _load_theme_lookup(panel.market, sym_meta)
+    news_map: Dict[str, dict] = {}
+    try:
+        from news_catalyst import load_cached_news_map
+
+        news_map = load_cached_news_map(panel.market)
+    except Exception:
+        news_map = {}
 
     if panel.market == "KR":
         allow_158 = np.array([sym_meta.get(s, {}).get("tier") == "대형우량주" for s in panel.symbols], dtype=bool)
@@ -531,6 +542,7 @@ def precompute_market_lab_context(
         "b10": b10,
         "b20": b20,
         "theme_map": theme_map,
+        "news_map": news_map,
         "allow_158": allow_158,
         "allow_309": allow_309,
     }
@@ -807,6 +819,7 @@ def generate_day_lab_signals_and_ledger(
                     _push(5, sc, f"단기6일고속회전 · 거래량 {vr_v:.1f}x · 과열 {oh_v:.0f}")
 
         decision = "SCHEDULED_LAB" if pass_books else (block_reason or "WATCH_ONLY")
+        n_info = (ctx.get("news_map") or {}).get(sym) if origin == "live_forward" else None
         ledger_entries.append({
             "id": f"{market}:{dt}:{sym}",
             "origin": origin,
@@ -831,6 +844,8 @@ def generate_day_lab_signals_and_ledger(
             "pos60_pct": round(p60_v, 1),
             "vol_ratio": round(vr_v, 2),
             "profitable": is_prof,
+            "news_score": (n_info.get("news_score") if n_info else None),
+            "bad_news_block": (bool(n_info.get("bad_news_block")) if n_info else False),
             "ret_5d_pct": None,
             "ret_10d_pct": None,
             "ret_20d_pct": None,
