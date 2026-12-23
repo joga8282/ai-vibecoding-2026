@@ -123,3 +123,8 @@
   - `scripts/jev_swing/refresh_daily_context.py`: `refresh_all_daily_context()`에 `refresh_rotation_prelaunch` 자동 연동.
   - `scripts/jev_swing/telegram_cmd_bot.py`: 카드 `3/3`·`3/4`에 **🔄 순환매 대기 후발주 + 🌱 내일 급등초입 발사직전 응축주** 통합 및 `/next`(`/rotation`) 명령어 추가.
   - `scripts/jev_swing/test_swing_study.py`: `test_rotation_prelaunch_scanner_and_1430_schedule` 추가 (43/43 통과). PAPER 전용 유지.
+
+
+### 2026-12-23 한국 급등초입 레이더·순환매·`Data-Lab` 중소형주(`234종목`) 전면 편입 (`309 → 543전종목`) 완료
+- 수정 파일: `scripts/jev_swing/earnings_surge_top_study.py`(급등초입 레이더 `kr_mask`를 대형+중형 309 → **한국 543전종목[대형 158 + 중형 151 + 중소형 234]**으로 확대, `tier` 필드 추가), `scripts/jev_swing/data_lab.py`(`LAB_KR_SURGE_4ENG` 543전종목 확대), `scripts/jev_swing/rotation_prelaunch.py`(중소형주 티어 태그 및 KR 순환매/응축주 중소형주 보장 노출), `scripts/jev_swing/telegram_cmd_bot.py`(카드 3에 `중소형·`/`중형·` 라벨 표기).
+- 본진 스윙(`M1` 대형우량주 158)과 동결 `champion-paper/`는 무변경 보존(PAPER 전용). 단위 테스트 **43/43 통과 (`1.760s`)**.

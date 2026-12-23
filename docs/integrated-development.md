@@ -50,3 +50,7 @@
 
 ### 2026-12-23 오후 2시 반(`14:30 KST`) 미상승 순환매·내일 급등유망주 자동 브리핑 구축
 - `rotation_prelaunch.py` 신설(당일 `+5%↑` 기급등 자동 제외 실시간 필터), `kr_closebet` 스케줄 `14:30 KST` 변경(`run_daily_catchup.py`), 카드 3 및 `/next` 명령 통합(`telegram_cmd_bot.py`). 단위 테스트 **43/43 통과**. PAPER 전용 유지.
+
+
+### 2026-12-23 한국 급등초입·순환매·`Data-Lab` 중소형주(`234종목`) 전면 편입 (`309 → 543전종목`)
+- `earnings_surge_top_study.py`·`data_lab.py`·`rotation_prelaunch.py`·`telegram_cmd_bot.py`에서 한국 중소형주 234종목까지 전면 포착 및 `중소형·`/`중형·` 라벨 표시 적용(본진 `M1` 대형158은 보호 유지). 단위 테스트 **43/43 통과**. PAPER 전용 유지.

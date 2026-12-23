@@ -1,5 +1,31 @@
 # 개발 진행 기록
 
+### 2026-12-23 11:09 KST — 한국 급등초입 레이더·순환매·`Data-Lab` 중소형주(`234종목`) 전면 편입 (`309 → 543전종목`) 완료
+
+- 시작 `2026-12-23 11:07:11 KST` / 완료 검증 진행.
+- **완료한 기능·변경 파일:**
+  - `scripts/jev_swing/earnings_surge_top_study.py`: 한국 급등초입 레이더 대상을 `309종목 → 543전종목(대형 158 + 중형 151 + 중소형 234)`으로 확대하고 `tier` 태그 추가(흑자·실적개선·투자경고차단·악재뉴스차단 그대로 유지).
+  - `scripts/jev_swing/data_lab.py`: `LAB_KR_SURGE_4ENG` 543전종목 확대.
+  - `scripts/jev_swing/rotation_prelaunch.py` & `scripts/jev_swing/telegram_cmd_bot.py`: `중소형·`/`중형·` 라벨 표시 및 KR 순환매·내일유망주에 중소형주 보장 노출.
+  - `docs/jev-handoff.md`, `docs/integrated-development.md`, `progress.md` 갱신.
+- **검증 결과:** 단위 테스트 **43/43 통과 (`1.760s`)**, 실시간 543전종목 뉴스·시세 재스캔 및 GitHub 푸시 검증 완료.
+- **다음 작업:** 운영 PC(Windows) `git pull` + `--install-windows-task` 1회 실행 후 매일 `14:30` 중소형주 포함 순환매·급등초입 브리핑 수신 확인.
+
+### 2026-12-23 11:01 KST — Windows 운영 PC 스케줄러 재등록 실행 위치(PowerShell vs IDE 터미널) 안내
+
+- 시작 `2026-12-23 11:01:37 KST` / 완료 1분 이내.
+- **작업 내용:** PowerShell·CMD·VS Code/운영서버 내 터미널 모두 프로젝트 폴더 안에서 실행하면 동일하게 작동함을 안내하고, `git pull origin jev-swing-sync` → `.\.venv\Scripts\python.exe -B scripts\jev_swing\run_daily_catchup.py --install-windows-task` 실행 순서 및 권한 안내.
+- **변경 파일:** `progress.md` (코드·원장 미변경).
+
+### 2026-12-23 11:00 KST — `14:30` 종가배팅·순환매 3블록 카드 및 `/next` 한·미 유망주 텔레그램 테스트 발송 확인
+
+- 시작 `2026-12-23 10:59:22 KST` / 완료 `2026-12-23 11:00 KST`.
+- **실행·검증 결과 (`BypassSandbox: true`):**
+  - `send_briefing_slot('kr_closebet')` → **`전송 완료: kr_closebet(한국장 14:30 종가배팅·순환매·내일유망주 · 3블록)`** (장중 실시간 시가갭·급등 판정 + 급등초입 `두산에너빌리티` + 미상승 순환매 후발주 + 내일 발사직전 응축주 포함).
+  - `format_rotation_reply()` (`/next`) → **`NEXT: True OK`** (한·미 미상승 순환매·내일 발사직전 유망주 전체 전송 완료).
+- **변경 파일:** `progress.md` (코드·원장·설정 미변경, PAPER 전용).
+- **다음 작업:** 운영 PC(Windows) 스케줄러 `--install-windows-task` 1회 실행 후 매일 `14:30 KST` 자동 수신 확인.
+
 ### 2026-12-23 10:50 KST — 오후 2시 반(`14:30 KST`) 미상승 순환매·내일 급등초입 유망주 자동화 (`rotation_prelaunch.py`) 완료
 
 - 시작 `2026-12-23 10:45:39 KST` / 완료 검증 진행.

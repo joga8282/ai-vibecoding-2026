@@ -391,6 +391,8 @@ def load_surge_radar_lines(
             else:
                 top_lbl = f"🟢{ts:.0f}점(초입·여력)"
             eng_lbl = _fmt_engine_label(c.get("engines", ""))
+            tier_raw = str(c.get("tier") or "")
+            tier_bit = "중소형·" if tier_raw == "중소형주" else ("중형·" if tier_raw == "중형주" else "")
             eff_sc = float(c.get("eff_sector_score") or c.get("sector_score") or 0.0)
             sec_lbl = (
                 f"테마열기 {eff_sc:.0f}점"
@@ -398,7 +400,7 @@ def load_surge_radar_lines(
                 else f"산업전망 {c['sector_score']:.0f}점"
             )
             out.append(
-                f"• {_fmt_stock_label(c['name'], c['symbol'])} {px_s} [{eng_lbl} · {c['sector']} · {sec_lbl}]"
+                f"• {_fmt_stock_label(c['name'], c['symbol'])} {px_s} [{tier_bit}{eng_lbl} · {c['sector']} · {sec_lbl}]"
             )
             n_sc = int(c.get("news_score") or 0)
             n_lbl = str(c.get("news_label") or "")

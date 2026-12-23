@@ -300,12 +300,17 @@ def scan_market_rotation_and_prelaunch(
         if len(rot_final) >= 8:
             break
 
+    # Guarantee small/mid-cap representation in KR rotation & prelaunch spotlights
+    sm_rot = [it for it in rotation_raw if it.get("tier") in ("중소형주", "중형주")]
+    sm_pre = [it for it in prelaunch_raw if it.get("tier") in ("중소형주", "중형주")]
+
     return {
         "market": mkt,
         "as_of_date": panel.dates[t],
         "live_checked": bool(check_live),
         "rotation_laggards": rot_final,
         "prelaunch_coiled": prelaunch_raw[:8],
+        "small_mid_picks": (sm_rot[:3] + [x for x in sm_pre if x["symbol"] not in {y["symbol"] for y in sm_rot[:3]}][:3])[:5] if mkt == "KR" else [],
         "already_surged_excluded": already_surged_today[:6],
     }
 
@@ -372,13 +377,27 @@ def format_rotation_prelaunch_lines(
         d_s = f"({it['live_day_pct']:+.1f}%)" if it.get("live_day_pct") is not None else f"(5일 {it['ret_5d_pct']:+.1f}%)"
         return f"{p:,.0f}원{d_s}" if market == "KR" else f"${p:,.2f}{d_s}"
 
+    def _tier_tag(it: dict) -> str:
+        t = str(it.get("tier") or "")
+        if t == "중소형주":
+            return "중소형·"
+        if t == "중형주":
+            return "중형·"
+        return ""
+
     lines: List[str] = []
     if rot:
-        lines.append("🔄 [순환매 대기 후발주 (미상승 선취매)]")
-        for it in rot[:top_rot]:
+        lines.append("🔄 [순환매 대기 후발주 (대형+중소형 · 미상승)]")
+        # Ensure at least 1 small/mid-cap appears inside KR top_rot when available
+        picked_rot = list(rot[:top_rot])
+        if market == "KR" and top_rot >= 2 and not any(x.get("tier") in ("중소형주", "중형주") for x in picked_rot):
+            sm_alt = next((x for x in rot[top_rot:] if x.get("tier") in ("중소형주", "중형주")), None)
+            if sm_alt is not None:
+                picked_rot[-1] = sm_alt
+        for it in picked_rot:
             py_s = f" · 이익{it['profit_yoy_pct']:+.0f}%" if it.get("profit_yoy_pct") is not None else ""
             lines.append(
-                f"• {it['name']}({it['symbol']}) {_px(it)} [{it['sector']} · 과열 {it['overheat_score']:.0f}{py_s}]"
+                f"• {it['name']}({it['symbol']}) {_px(it)} [{_tier_tag(it)}{it['sector']} · 과열 {it['overheat_score']:.0f}{py_s}]"
             )
     if pre:
         lines.append("🌱 [내일 급등초입 발사직전 응축주]")
@@ -389,7 +408,7 @@ def format_rotation_prelaunch_lines(
                 continue
             py_s = f" · 이익{it['profit_yoy_pct']:+.0f}%" if it.get("profit_yoy_pct") is not None else ""
             lines.append(
-                f"• {it['name']}({it['symbol']}) {_px(it)} [박스폭 {it['box20_pct']:.0f}% · 꼭지 🟢{it['top_score']:.0f}{py_s}]"
+                f"• {it['name']}({it['symbol']}) {_px(it)} [{_tier_tag(it)}박스폭 {it['box20_pct']:.0f}% · 꼭지 🟢{it['top_score']:.0f}{py_s}]"
             )
             cnt += 1
             if cnt >= top_pre:

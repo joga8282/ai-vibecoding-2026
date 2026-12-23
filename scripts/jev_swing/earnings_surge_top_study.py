@@ -952,6 +952,7 @@ def scan_earnings_improving_candidates(
 
         out.append({
             "market": panel.market, "symbol": sym, "name": str((meta.get(sym) or {}).get("name") or sym),
+            "tier": str((meta.get(sym) or {}).get("tier") or ""),
             "sector": sec_name, "sector_score": round(sec_sc, 1),
             "short_theme_heat": round(short_heat, 1),
             "eff_sector_score": round(eff_sec, 1),
@@ -1135,7 +1136,9 @@ def run_study() -> dict:
     kr_top = compute_causal_top_exhaustion_score(kr_panel, kr_earn, kr_fp)
     us_top = compute_causal_top_exhaustion_score(us_panel, us_earn, us_fp)
 
-    kr_mask = np.array([kr_meta[s]["tier"] in ("대형우량주", "중형주") for s in kr_panel.symbols], dtype=bool)
+    # Include ALL 543 KR stocks (대형우량주 158 + 중형주 151 + 중소형주 234) in live Surge Radar
+    # while preserving strict profitable + earnings-improving + KRX warning + bad-news guards!
+    kr_mask = np.ones(len(kr_panel.symbols), dtype=bool)
     us_mask = np.ones(len(us_panel.symbols), dtype=bool)
 
     periods = {
@@ -1296,7 +1299,9 @@ def refresh_latest_surge_radar(
     kr_top = compute_causal_top_exhaustion_score(kr_panel, kr_earn, kr_fp)
     us_top = compute_causal_top_exhaustion_score(us_panel, us_earn, us_fp)
 
-    kr_mask = np.array([kr_meta[s]["tier"] in ("대형우량주", "중형주") for s in kr_panel.symbols], dtype=bool)
+    # Include ALL 543 KR stocks (대형우량주 158 + 중형주 151 + 중소형주 234) in live Surge Radar
+    # while preserving strict profitable + earnings-improving + KRX warning + bad-news guards!
+    kr_mask = np.ones(len(kr_panel.symbols), dtype=bool)
     us_mask = np.ones(len(us_panel.symbols), dtype=bool)
 
     news_summary: Dict[str, dict] = {}

@@ -80,7 +80,7 @@ LAB_SPECS: Dict[str, dict] = {
     },
     "LAB_KR_SURGE_4ENG": {
         "market": "KR",
-        "label": "한국 급등초입 4엔진 (대중형309 · 8슬롯 · 흑자+투자경고차단)",
+        "label": "한국 급등초입 4엔진 (전종목543·중소형포함 · 8슬롯 · 흑자+투자경고차단)",
         "initial_cash": 30_000_000.0,
         "policy": {
             "stop_loss_pct": 0.10,
@@ -708,7 +708,7 @@ def generate_day_lab_signals_and_ledger(
                 engs.append("RS_MA240")
 
         surge_hits = [ek for ek in ("E1", "E2", "E3", "E4") if bool(eng_m[ek][t, j])]
-        surge_hit = bool(allow_309[j] and surge_hits)
+        surge_hit = bool(surge_hits)  # Include all 543 KR (대형+중형+중소형) & 284 US!
         engs.extend(surge_hits)
 
         ch_hit = bool(
