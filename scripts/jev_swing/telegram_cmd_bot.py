@@ -1264,7 +1264,7 @@ def format_market_brief_blocks(
         "us_evening": "21:30 장전",
     }.get(slot, "")
 
-    # ---------- BLOCK 1: 오늘 결론 & 5상태 종합지수 경보 ----------
+    # ---------- BLOCK 1: 오늘 결론 & 지수 단기 지지/저항 · 추세 상단/하단 · 매매 안정/금지권 ----------
     b1: List[str] = [f"{flag} [1/{n_tot} 오늘 결론 · {mkt_ko} {slot_tag}] ({as_of})"]
     idx_lines: List[str] = []
     try:
@@ -1274,20 +1274,43 @@ def format_market_brief_blocks(
     except Exception:
         idx_lines = []
 
-    if idx_lines:
-        # Pick the primary verdict arrow line first, then concise index lines
-        verdicts = [x.strip() for x in idx_lines if x.strip().startswith("→")]
-        headers = [x.strip() for x in idx_lines if x.strip().startswith("•")]
-        if verdicts:
-            b1.append(f"• 판정: {verdicts[0].lstrip('→').strip()}")
-        for hl in headers[:2]:
-            b1.append(hl)
-    else:
-        b1.append(f"• 장세: {ms.get('regime_label', '—')} (비중 {ms.get('size_pct', 0)}%)")
-
     macro_line = load_macro_summary_line(macro_path=macro_path, as_of_date=as_of or None)
-    if macro_line:
-        b1.append(f"• 거시위험: {macro_line.split('|')[0].strip()}")
+    macro_head = macro_line.split("|")[0].strip() if macro_line else ""
+    macro_prohibit = ("🔴고위험" in macro_head) or ("🟠과열" in macro_head)
+    macro_caution = ("🟡주의" in macro_head)
+
+    if idx_lines:
+        verdicts = [x.strip() for x in idx_lines if x.strip().startswith("→")]
+        joined_idx = "\n".join(idx_lines)
+        if ("🔴매매 금지권" in joined_idx) or macro_prohibit:
+            overall_zone = "🔴 매매 금지권"
+        elif ("🟡선별·분할권" in joined_idx) or macro_caution:
+            overall_zone = "🟡 선별·분할권"
+        else:
+            overall_zone = "🟢 매매 안정권"
+        v_txt = verdicts[0].lstrip("→").strip() if verdicts else ""
+        b1.append(f"• 종합 구간: {overall_zone}" + (f" ({v_txt})" if v_txt else ""))
+        # Show index header + short/trend support-resistance lines cleanly for both indices
+        shown_idx = 0
+        for ln in idx_lines:
+            s = ln.strip()
+            if s.startswith("•"):
+                if shown_idx >= 2:
+                    break
+                b1.append(s)
+                shown_idx += 1
+            elif s.startswith("├") and shown_idx <= 2:
+                b1.append("  " + s)
+    else:
+        overall_zone = "🔴 매매 금지권" if int(ms.get("size_pct", 0)) == 0 else ("🟢 매매 안정권" if int(ms.get("size_pct", 0)) >= 80 else "🟡 선별·분할권")
+        b1.append(f"• 종합 구간: {overall_zone} · {ms.get('regime_label', '—')} (비중 {ms.get('size_pct', 0)}%)")
+
+    if macro_head:
+        if "🔴 매매 금지권" in overall_zone and "🟢매매 안정권" in macro_head:
+            macro_disp = macro_head.replace("🟢매매 안정권", "거시 지표 안정 · 단 지수 금지권 우선")
+        else:
+            macro_disp = macro_head
+        b1.append(f"• 거시위험: {macro_disp}")
     n_pos_open = len(b.get("positions") or {})
     b1.append(f"• 매수권: {len(cands)}건 | 본진 보유: {n_pos_open}종목")
     if slot == "kr_pre":

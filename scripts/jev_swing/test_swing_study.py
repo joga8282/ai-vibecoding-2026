@@ -2162,6 +2162,10 @@ class TestJevSwingStudy(unittest.TestCase):
             joined = "\n".join(lines)
             self.assertIn("🚀상승반전돌파", joined)
             self.assertIn("💥하락반전이탈", joined)
+            self.assertIn("단기(20일) 지지", joined)
+            self.assertIn("추세(60일) 하단", joined)
+            self.assertIn("🟢매매 안정권", joined)
+            self.assertIn("🔴매매 금지권", joined)
 
     def test_data_lab_6books_decision_ledger_and_ai_ops_fixes(self):
         import json

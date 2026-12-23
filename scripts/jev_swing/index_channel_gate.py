@@ -274,6 +274,14 @@ def format_index_channel_telegram_lines(market: str, path: Path = INDICES_JSON) 
         ("SIDEWAYS", "HELD_SUPPORT"): "🔥 횡보 하단 지지 확인 → 적극 매수 구간",
         ("BEAR", "HELD_SUPPORT"): "🛡️ 하락 하단 지지 → 보수 대기(소량 반등만)",
     }
+    zone_badge_map = {
+        ("BEAR", "DOWN_REVERSAL"): "🔴매매 금지권",
+        ("BEAR", "TRAPPED_RESISTANCE"): "🔴매매 금지권",
+        ("BULL", "HELD_SUPPORT"): "🟢매매 안정권",
+        ("SIDEWAYS", "HELD_SUPPORT"): "🟢매매 안정권",
+        ("BULL", "UP_REVERSAL"): "🟢매매 안정권",
+        ("BULL", "MID"): "🟢매매 안정권",
+    }
     from reversal_channel_test import compute_reversal_channel_state
 
     lines: List[str] = []
@@ -293,9 +301,15 @@ def format_index_channel_telegram_lines(market: str, path: Path = INDICES_JSON) 
         p60 = float(st["pos60"][t])
         lo60 = float(st["lo60"][t])
         hi60 = float(st["hi60"][t])
+        lo20 = float(np.nanmin(lo[max(0, t - 19) : t + 1]))
+        hi20 = float(np.nanmax(hi[max(0, t - 19) : t + 1]))
+        badge = zone_badge_map.get((eff_r, s_code), "🟡선별·분할권")
         action = act_ko.get((eff_r, s_code), f"{REGIME_KO[eff_r]} {st_ko[s_code]} 구간")
         lines.append(
-            f"• {labels[k]} ({ds[t]} · {cl[t]:,.1f}): {REGIME_KO[eff_r]} × {st_ko[s_code]}({p60:.0f}%) [지지 {lo60:,.0f}↔저항 {hi60:,.0f}]"
+            f"• {labels[k]} ({ds[t]} · {cl[t]:,.1f}): {REGIME_KO[eff_r]} × {st_ko[s_code]}({p60:.0f}%) [{badge}]"
+        )
+        lines.append(
+            f"  ├ 단기(20일) 지지 {lo20:,.0f}↔저항 {hi20:,.0f} | 추세(60일) 하단 {lo60:,.0f}↔상단 {hi60:,.0f}"
         )
         lines.append(f"  → {action}")
     return lines

@@ -141,3 +141,5 @@
 - **2026-12-23 16:08 KST — 간밤 미국장 수혜·뉴스 → 한국 차트바닥 대장주 후보 TOP 3 브리지(`us_to_kr_morning_bridge.py`) 구축:**
   - `scripts/jev_swing/us_to_kr_morning_bridge.py` (신규): 미국 8대 테마(`반도체·AI칩`, `전력·원전·인프라`, `방산·우주·조선`, `사이버보안·클라우드AI`, `바이오`, `로봇·자동차·2차전지`, `금융`, `에너지·소비재`)의 간밤 수익률·대장주·속보를 한국 543전종목 업종으로 매핑해 흑자·비과열·차트바닥 출발 구간(52주 깊은조정 바닥반전 / 60일 바닥압축 + 20일선 돌파 + 거래량) 대장주 후보 TOP 3 추출.
   - `scripts/jev_swing/refresh_daily_context.py`, `scripts/jev_swing/run_daily_catchup.py`(`08:30 kr_pre` 직전 자동 갱신), `scripts/jev_swing/telegram_cmd_bot.py`(`kr_pre` 카드 3/3 + `/morning` 명령 + 토스 버튼 자동 연동), `scripts/jev_swing/pick_tracker.py`(`MORNING_BRIDGE` 1달 적중률 추적 연동), `scripts/jev_swing/test_swing_study.py` (**46/46 통과, `1.670s`**). PAPER 전용 유지.
+- **2026-12-23 16:31 KST — 아침·오후 카드 `1/3`·`1/4` 지수 단기(20일) 지지/저항 · 추세(60일) 하단/상단 · 종합 매매 안정권/금지권 명시:**
+  - `scripts/jev_swing/index_channel_gate.py`, `scripts/jev_swing/telegram_cmd_bot.py`: 전 슬롯 카드 1 최상단에 `종합 구간: 🟢 매매 안정권 / 🟡 선별·분할권 / 🔴 매매 금지권` 및 지수별 `단기(20일) 지지↔저항 | 추세(60일) 하단↔상단` 추가(거시·지수 모순 해소). 단위 테스트 **46/46 통과 (`1.811s`)**. PAPER 전용 유지.
