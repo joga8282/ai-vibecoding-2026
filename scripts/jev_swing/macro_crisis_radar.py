@@ -40,23 +40,33 @@ CRISIS_CACHE_JSON = (
     ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "macro-v3" / "macro_crisis_radar.json"
 )
 MACRO_DAILY_JSON = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "macro-v3" / "macro_daily.json"
+OIL_WTI_JSON = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "macro-v3" / "oil_wti_daily.json"
 
-# 4 Systemic Black-Swan Crisis Axes: RSS query + strict headline direct-match keywords
+# 5 Systemic Black-Swan Crisis Axes (each <= 6 short OR phrases so Google News RSS never truncates!)
 CRISIS_AXES: List[dict] = [
     {
         "id": "WAR",
-        "label": "⚔️전쟁·확전",
-        "query": '("imminent invasion" OR "full-scale invasion" OR "war escalation" OR "Strait of Hormuz" OR "nuclear threat" OR "declares war" OR "martial law")',
+        "label": "⚔️글로벌전쟁·침공",
+        "query": '("imminent invasion" OR "full-scale invasion" OR "war escalation" OR "nuclear threat" OR "declares war" OR "martial law")',
         "headline_terms": (
             "imminent invasion", "full-scale invasion", "invades", "invasion",
-            "war escalation", "strait of hormuz", "nuclear threat", "declares war",
-            "martial law", "blockade", "world war", "nato",
+            "war escalation", "nuclear threat", "declares war", "martial law", "world war",
+        ),
+    },
+    {
+        "id": "FLASHPOINT",
+        "label": "🌏화약고(대만·북한·중동)",
+        "query": '("Taiwan blockade" OR "Taiwan invasion" OR "North Korea nuclear" OR "North Korea ICBM" OR "Strait of Hormuz" OR "Iran Israel war")',
+        "headline_terms": (
+            "taiwan blockade", "taiwan invasion", "taiwan strait", "north korea nuclear",
+            "north korea icbm", "north korea missile", "strait of hormuz",
+            "iran israel", "middle east war", "red sea blockade",
         ),
     },
     {
         "id": "PANDEMIC",
         "label": "🦠팬데믹·봉쇄",
-        "query": '("WHO emergency" OR "public health emergency" OR "global pandemic" OR "city lockdown" OR "coronavirus lockdown" OR "quarantine outbreak")',
+        "query": '("WHO emergency" OR "public health emergency" OR "global pandemic" OR "city lockdown" OR "coronavirus lockdown")',
         "headline_terms": (
             "who emergency", "public health emergency", "pandemic", "lockdown",
             "quarantine", "novel virus", "outbreak", "health emergency",
@@ -65,7 +75,7 @@ CRISIS_AXES: List[dict] = [
     {
         "id": "BANK",
         "label": "🏦금융·은행위기",
-        "query": '("bank run" OR "bank failure" OR "banking crisis" OR "bank collapse" OR "credit crunch" OR "sovereign default" OR "FDIC seizes")',
+        "query": '("bank run" OR "bank failure" OR "banking crisis" OR "bank collapse" OR "credit crunch" OR "sovereign default")',
         "headline_terms": (
             "bank run", "bank failure", "banking crisis", "bank collapse",
             "credit crunch", "sovereign default", "fdic", "insolvent", "contagion",
@@ -74,7 +84,7 @@ CRISIS_AXES: List[dict] = [
     {
         "id": "OIL_SHOCK",
         "label": "🛢️오일·금리쇼크",
-        "query": '("oil embargo" OR "oil shock" OR "energy crisis" OR "emergency rate hike" OR "oil supply shock" OR "Hormuz closure")',
+        "query": '("oil embargo" OR "oil shock" OR "energy crisis" OR "emergency rate hike" OR "oil supply shock")',
         "headline_terms": (
             "oil embargo", "oil shock", "energy crisis", "emergency rate",
             "supply shock", "oil surges", "hormuz", "fuel rationing",
@@ -155,27 +165,51 @@ def _score_axis_spike(
     return round(spike, 2), round(min(85.0, spike_pts + vol_pts), 1)
 
 
-def _load_latest_vix_bonus(macro_path: Path = MACRO_DAILY_JSON) -> Tuple[float, Optional[float]]:
-    """Optional macro stress confirmation bonus (0~15 pts) when VIX is elevated or spiking."""
-    if not macro_path or not macro_path.exists():
-        return 0.0, None
-    try:
-        doc = json.loads(macro_path.read_text(encoding="utf-8"))
-        vix_s = doc.get("VIX") or {}
-        ds = sorted(vix_s.keys())
-        if not ds:
-            return 0.0, None
-        cur = float(vix_s[ds[-1]])
-        prev5 = float(vix_s[ds[max(0, len(ds) - 6)]])
-        ret5 = (cur / prev5 - 1.0) if prev5 > 0 else 0.0
-        bonus = 0.0
-        if cur >= 28.0 or ret5 >= 0.35:
-            bonus = 15.0
-        elif cur >= 22.0 or ret5 >= 0.20:
-            bonus = 8.0
-        return bonus, round(cur, 2)
-    except Exception:
-        return 0.0, None
+def _load_macro_stress_bonus(
+    as_of: Optional[date] = None,
+    macro_path: Path = MACRO_DAILY_JSON,
+    oil_path: Path = OIL_WTI_JSON,
+) -> Tuple[float, Optional[float], Optional[float]]:
+    """Strictly causal (<= as_of) macro confirmation bonus (0~25 pts) from VIX + WTI Oil shock."""
+    bonus = 0.0
+    vix_cur: Optional[float] = None
+    oil_r10: Optional[float] = None
+    as_of_s = as_of.isoformat() if as_of is not None else None
+
+    if macro_path and macro_path.exists():
+        try:
+            doc = json.loads(macro_path.read_text(encoding="utf-8"))
+            vix_s = doc.get("VIX") or {}
+            ds = sorted(d for d in vix_s.keys() if (as_of_s is None or d <= as_of_s))
+            if ds:
+                cur = float(vix_s[ds[-1]])
+                vix_cur = round(cur, 2)
+                prev5 = float(vix_s[ds[max(0, len(ds) - 6)]])
+                ret5 = (cur / prev5 - 1.0) if prev5 > 0 else 0.0
+                if cur >= 28.0 or ret5 >= 0.35:
+                    bonus += 18.0
+                elif cur >= 23.0 or ret5 >= 0.20:
+                    bonus += 10.0
+        except Exception:
+            pass
+
+    if oil_path and oil_path.exists():
+        try:
+            od = json.loads(oil_path.read_text(encoding="utf-8")).get("WTI") or {}
+            ods = sorted(d for d in od.keys() if (as_of_s is None or d <= as_of_s))
+            if len(ods) >= 11:
+                c0, c1 = float(od[ods[-11]]), float(od[ods[-1]])
+                if c0 > 0:
+                    r10 = (c1 / c0 - 1.0) * 100.0
+                    oil_r10 = round(r10, 1)
+                    if r10 >= 15.0:
+                        bonus += 10.0
+                    elif r10 >= 8.0:
+                        bonus += 5.0
+        except Exception:
+            pass
+
+    return min(25.0, bonus), vix_cur, oil_r10
 
 
 def evaluate_crisis_radar_for_date(
@@ -186,13 +220,12 @@ def evaluate_crisis_radar_for_date(
     include_vix_bonus: bool = True,
     macro_path: Path = MACRO_DAILY_JSON,
 ) -> dict:
-    """Evaluate 4-axis equal-window Spike-Ratio Crisis Score (0~100) as of `as_of` date."""
+    """Evaluate 5-axis Equal-Window (3d vs 14d-ago 3d) + Macro Stress Confirmation Crisis Score (0~100)."""
     ref_d = as_of if as_of is not None else datetime.now(KST).date()
     d_end = (ref_d + timedelta(days=1)).isoformat()  # Google News `before:` is exclusive
     d_rec_start = (ref_d - timedelta(days=recent_days - 1)).isoformat()
-    # Equal-length 3-day baseline window 10 days earlier (cancels Google News 100-item cap bias!)
-    d_base_end = (ref_d - timedelta(days=base_offset_days - 1)).isoformat()
-    d_base_start = (ref_d - timedelta(days=base_offset_days + recent_days - 1)).isoformat()
+    d_b1_end = (ref_d - timedelta(days=base_offset_days - 1)).isoformat()
+    d_b1_start = (ref_d - timedelta(days=base_offset_days + recent_days - 1)).isoformat()
 
     def _query_url(q_body: str, d0: str, d1: str) -> str:
         full_q = f"{q_body} after:{d0} before:{d1}"
@@ -201,10 +234,10 @@ def evaluate_crisis_radar_for_date(
     jobs: List[Tuple[str, str, str]] = []
     for ax in CRISIS_AXES:
         jobs.append((ax["id"], "recent", _query_url(ax["query"], d_rec_start, d_end)))
-        jobs.append((ax["id"], "base", _query_url(ax["query"], d_base_start, d_base_end)))
+        jobs.append((ax["id"], "base14", _query_url(ax["query"], d_b1_start, d_b1_end)))
 
     raw_xml: Dict[Tuple[str, str], Optional[str]] = {}
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    with ThreadPoolExecutor(max_workers=10) as ex:
         futs = {ex.submit(fetcher, u): (aid, kind) for aid, kind, u in jobs}
         for fut, key in futs.items():
             try:
@@ -218,13 +251,13 @@ def evaluate_crisis_radar_for_date(
         aid = ax["id"]
         terms = ax["headline_terms"]
         rec_cnt, rec_titles = _count_direct_headline_matches(raw_xml.get((aid, "recent")), terms)
-        base_cnt, _ = _count_direct_headline_matches(raw_xml.get((aid, "base")), terms)
-        spike, ax_sc = _score_axis_spike(rec_cnt, base_cnt, recent_days=recent_days, base_days=recent_days)
+        b14_cnt, _ = _count_direct_headline_matches(raw_xml.get((aid, "base14")), terms)
+        spike, ax_sc = _score_axis_spike(rec_cnt, b14_cnt, recent_days=recent_days, base_days=recent_days)
         axes_out.append({
             "id": aid,
             "label": ax["label"],
             "recent_3d": rec_cnt,
-            "base_3d": base_cnt,
+            "base_3d": b14_cnt,
             "spike_ratio": spike,
             "axis_score": ax_sc,
             "headlines": rec_titles[:3],
@@ -234,9 +267,12 @@ def evaluate_crisis_radar_for_date(
     top_ax = axes_out[0]
     n_spiking = sum(1 for x in axes_out if x["axis_score"] >= 30.0)
     multi_bonus = 12.0 if n_spiking >= 2 else 0.0
-    vix_bonus, vix_cur = _load_latest_vix_bonus(macro_path) if include_vix_bonus else (0.0, None)
-    # Apply VIX confirmation bonus only if news itself shows at least minor build-up (>=15)
-    eff_vix_bonus = vix_bonus if top_ax["axis_score"] >= 15.0 else 0.0
+    vix_bonus, vix_cur, oil_r10 = _load_macro_stress_bonus(as_of=ref_d, macro_path=macro_path) if include_vix_bonus else (0.0, None, None)
+    # Apply VIX/WTI macro stress confirmation bonus when news itself shows genuine escalation (>=20)
+    eff_vix_bonus = vix_bonus if top_ax["axis_score"] >= 20.0 else 0.0
+    # Extra escalation boost when WAR/FLASHPOINT news spikes >= 2.0x AND market VIX/Oil already reacting!
+    if top_ax["id"] in ("WAR", "FLASHPOINT") and top_ax["spike_ratio"] >= 2.0 and eff_vix_bonus >= 15.0:
+        eff_vix_bonus = min(32.0, eff_vix_bonus + 10.0)
 
     total_score = int(round(min(100.0, top_ax["axis_score"] + multi_bonus + eff_vix_bonus)))
     if not any_online:
@@ -322,7 +358,7 @@ def format_crisis_radar_reply(json_path: Path = CRISIS_CACHE_JSON) -> str:
         f"• 종합 위기점수: {d.get('crisis_score', 0)}/100점 [{d.get('level', '🟢평온')}]",
         f"• 행동 가이드: {d.get('advice', '')}",
         "",
-        "📊 [4대 위기 축별 최근3일 vs 2주전 3일 급증배수]",
+        "📊 [5대 위기 축별 최근3일 vs 2주전 3일 급증배수 (대만·북한·중동 포함)]",
     ]
     for ax in d.get("axes") or []:
         b_cnt = ax.get("base_3d", ax.get("base_14d", 0))
@@ -353,11 +389,12 @@ if __name__ == "__main__":
             ("2026_12_오늘실시간", datetime.now(KST).date()),
         ]
         for lbl, dt in cases:
-            r = evaluate_crisis_radar_for_date(as_of=dt, include_vix_bonus=False)
+            r = evaluate_crisis_radar_for_date(as_of=dt, include_vix_bonus=True)
             top = r["axes"][0]
+            vb = f" +거시{r['vix_bonus']:.0f}" if r.get("vix_bonus") else ""
             print(
                 f"{lbl:<20} ({dt}) | 점수={r['crisis_score']:3d} [{r['level']}] | "
-                f"{top['label']} 3d={top['recent_3d']:2d} vs base3d={top['base_3d']:2d} ({top['spike_ratio']:.1f}x)"
+                f"{top['label']} 3d={top['recent_3d']:2d} vs base3d={top['base_3d']:2d} ({top['spike_ratio']:.1f}x{vb})"
             )
     else:
         res = refresh_macro_crisis_radar()
