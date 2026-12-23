@@ -27,6 +27,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import html
 import http.client
 import json
 import os
@@ -178,13 +179,126 @@ def split_telegram_chunks(text: str, max_len: int = 3850) -> List[str]:
     return chunks
 
 
-def send_telegram_text(token: str, chat_id: int, text: str) -> Tuple[bool, str]:
-    """Send text (auto-chunked if >3850 chars) to chat_id."""
-    chunks = split_telegram_chunks(text)
+TOSS_NON_STOCK_TOKENS = {
+    "KR", "US", "KST", "UTC", "PAPER", "LIVE", "BEAR", "BULL", "OOS", "MDD", "RS", "AI",
+    "R4", "M1", "M2", "M4", "M6", "C1", "C4", "C5", "E1", "E2", "E3", "E4", "K5", "WTI",
+    "VIX", "TNX", "SOXX", "HYG", "IEF", "TOP", "ALL", "OK", "FAIL", "ETF", "API", "USD",
+    "KRW", "HTML", "CSV", "HTS", "PER", "PBR", "ROE", "RSI", "MFE", "MAE", "PF", "SURGE",
+    "JEV", "KRX", "SPY", "QQQ", "KOSPI",
+}
+_TOSS_KR_RE = re.compile(
+    r"(?<![가-힣A-Za-z0-9])(?P<name>[가-힣A-Za-z0-9][가-힣A-Za-z0-9&\-]{0,24})\s*\((?P<code>\d{6})\)"
+)
+_TOSS_US_PAREN_RE = re.compile(
+    r"(?<![가-힣A-Za-z0-9])(?P<name>[가-힣A-Za-z0-9][가-힣A-Za-z0-9&.\-]{0,24})\s*\((?P<sym>[A-Z]{1,5}(?:-[A-Z])?)\)"
+)
+_TOSS_US_PRICE_RE = re.compile(
+    r"(?:^|\n)[ \t]*(?:[•\-*]|\d+\)|★[^:\n]*:|\d+위\))\s+(?P<sym>[A-Z]{1,5}(?:-[A-Z])?)(?=\s+\$[\d,]+)"
+)
+
+
+def build_toss_stock_url(symbol: str, market: Optional[str] = None) -> str:
+    """Build official Toss Invest stock page URL (KR: A + 6-digit code, US: ticker)."""
+    sym = str(symbol or "").strip().upper()
+    if re.fullmatch(r"\d{6}", sym) or (market == "KR" and re.fullmatch(r"A\d{6}", sym)):
+        code = sym if sym.startswith("A") else f"A{sym}"
+        return f"https://www.tossinvest.com/stocks/{code}"
+    us_sym = re.sub(r"-([A-Z])$", r".\1", sym)
+    return f"https://www.tossinvest.com/stocks/{us_sym}"
+
+
+def render_telegram_html_with_toss_links(text: str) -> Tuple[str, List[Tuple[str, str, str]]]:
+    """Convert plain Telegram text into HTML with clickable Toss Invest stock links & ordered unique stocks."""
+    raw = text or ""
+    matches: List[Tuple[int, int, str, str, str]] = []
+
+    for m in _TOSS_KR_RE.finditer(raw):
+        code = m.group("code")
+        name = m.group("name").strip()
+        matches.append((m.start(), m.end(), name, code, build_toss_stock_url(code, "KR")))
+
+    for m in _TOSS_US_PAREN_RE.finditer(raw):
+        sym = m.group("sym").upper()
+        name = m.group("name").strip()
+        if sym in TOSS_NON_STOCK_TOKENS:
+            continue
+        if len(sym) == 1 and name.upper() != sym:
+            continue
+        matches.append((m.start(), m.end(), name, sym, build_toss_stock_url(sym, "US")))
+
+    for m in _TOSS_US_PRICE_RE.finditer(raw):
+        sym = m.group("sym").upper()
+        if sym in TOSS_NON_STOCK_TOKENS:
+            continue
+        s_i, e_i = m.span("sym")
+        matches.append((s_i, e_i, sym, sym, build_toss_stock_url(sym, "US")))
+
+    matches.sort(key=lambda x: (x[0], -(x[1] - x[0])))
+    filtered: List[Tuple[int, int, str, str, str]] = []
+    last_end = -1
+    for item in matches:
+        if item[0] >= last_end:
+            filtered.append(item)
+            last_end = item[1]
+
+    out_parts: List[str] = []
+    stocks: List[Tuple[str, str, str]] = []
+    seen_syms = set()
+    pos = 0
+    for s_i, e_i, name, sym, url in filtered:
+        if s_i > pos:
+            out_parts.append(html.escape(raw[pos:s_i], quote=False))
+        out_parts.append(
+            f'<a href="{html.escape(url, quote=True)}">{html.escape(raw[s_i:e_i], quote=False)}</a>'
+        )
+        pos = e_i
+        if sym not in seen_syms:
+            seen_syms.add(sym)
+            stocks.append((name, sym, url))
+    if pos < len(raw):
+        out_parts.append(html.escape(raw[pos:], quote=False))
+    return "".join(out_parts), stocks
+
+
+def build_toss_inline_keyboard(
+    stocks: List[Tuple[str, str, str]],
+    max_buttons: int = 8,
+    cols: int = 2,
+) -> Optional[dict]:
+    """Build compact 2-column Telegram inline URL buttons to open each stock in Toss Invest."""
+    if not stocks:
+        return None
+    btns = []
+    for name, sym, url in stocks[:max_buttons]:
+        short_lbl = sym if (not name or name.upper() == sym.upper()) else name[:9]
+        btns.append({"text": f"📱 {short_lbl} 토스", "url": url})
+    rows = [btns[i : i + cols] for i in range(0, len(btns), cols)]
+    return {"inline_keyboard": rows}
+
+
+def send_telegram_text(token: str, chat_id: int, text: str, with_toss_links: bool = True) -> Tuple[bool, str]:
+    """Send text (auto-chunked) with clickable Toss Invest HTML links + 1-tap inline buttons."""
+    chunks = split_telegram_chunks(text, max_len=3500 if with_toss_links else 3850)
     if not chunks:
         return False, "빈 메시지"
     for idx, ch in enumerate(chunks):
-        ok, _, err = telegram_api(token, "sendMessage", {"chat_id": chat_id, "text": ch})
+        if with_toss_links:
+            html_text, stocks = render_telegram_html_with_toss_links(ch)
+            payload: dict = {
+                "chat_id": chat_id,
+                "text": html_text,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            }
+            kb = build_toss_inline_keyboard(stocks)
+            if kb is not None:
+                payload["reply_markup"] = kb
+            ok, _, err = telegram_api(token, "sendMessage", payload)
+            if not ok:
+                # Safe fallback to plain text so alerts never drop on HTML edge cases
+                ok, _, err = telegram_api(token, "sendMessage", {"chat_id": chat_id, "text": ch})
+        else:
+            ok, _, err = telegram_api(token, "sendMessage", {"chat_id": chat_id, "text": ch})
         if not ok:
             return False, f"chunk {idx + 1}/{len(chunks)} 실패 ({err})"
     return True, "OK"

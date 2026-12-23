@@ -135,3 +135,6 @@
   - `scripts/jev_swing/pick_tracker.py` (신규): 매일 추천된 3개 군(`SURGE` 급등초입 · `ROTATION` 미상승 순환매 · `PRELAUNCH` 내일 발사직전 응축주)을 `.ai-observer/studies/jev-swing/pick-tracker/picks_ledger.jsonl`에 진입 시점 피처(티어·엔진·테마열기·과열·꼭지·박스폭·속보점수·이익성장률)와 함께 자동 박제하고, 매 거래일 `1·3·5·10·20일` 수익률·최고상승률(`MFE`)·최대손실(`MAE`)을 무누수로 자동 채점해 고상승률 조건 랭킹 자동 추출(`/picks` 명령 및 `4/4` 마감 카드 1줄 요약 연동).
   - `scripts/jev_swing/data_lab.py`: `run_data_lab`·`run_causal_warmup_baseline`가 `champion-paper/incoming/` 신규 확정 일봉을 자동 병합(`_load_panel_with_incoming`)하도록 핵심 버그 수정.
   - `scripts/jev_swing/run_daily_catchup.py`, `scripts/jev_swing/telegram_cmd_bot.py`, `scripts/jev_swing/test_swing_study.py` (**44/44 통과, `1.709s`**). PAPER 전용 유지.
+- **2026-12-23 12:08 KST — 텔레그램 토스증권 원탭 바로가기 링크 & 인라인 버튼 탑재:**
+  - `scripts/jev_swing/telegram_cmd_bot.py`: `build_toss_stock_url()`(KR `A{code}` · US `{ticker}`), `render_telegram_html_with_toss_links()`, `build_toss_inline_keyboard()` 추가. 본문 종목명 클릭 링크 + 카드 하단 2열 `📱 종목 토스` 버튼(웹 미리보기 비활성·평문 폴백 포함).
+  - `scripts/jev_swing/test_swing_study.py`: **45/45 통과 (`1.692s`)** + `kr_closebet` 실전 텔레그램 발송 검증 완료. PAPER 전용 유지.

@@ -58,3 +58,6 @@
 
 ### 2026-12-23 추천종목 1개월 고상승률 패턴 추적기(`pick_tracker.py`) 구축 및 `Data-Lab` 신규봉 병합 보완
 - `pick_tracker.py` 신설 + `run_daily_catchup.py`·`telegram_cmd_bot.py`(`/picks`, `4/4` 마감 카드) 연동 + `data_lab.py` `incoming/` 신규 일봉 자동 병합 보완. 단위 테스트 **44/44 통과**. PAPER 전용 유지.
+
+### 2026-12-23 12:08 KST — 텔레그램 추천종목 토스증권 원탭 바로가기 링크 & 인라인 버튼 탑재
+- `telegram_cmd_bot.py`에 KR(`A{6자리}`)/US(`{티커}`) 토스증권 HTML 종목 링크 + 카드 하단 2열 `📱 종목 토스` 버튼 추가(`disable_web_page_preview=True`, 평문 폴백 포함). 단위 테스트 **45/45 통과** 및 `kr_closebet` 실전 텔레그램 발송 완료. PAPER 전용 유지.

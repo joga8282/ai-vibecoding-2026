@@ -2499,6 +2499,45 @@ class TestJevSwingStudy(unittest.TestCase):
             self.assertIsNotNone(cmd_r)
             self.assertIn("Pick Tracker", cmd_r)
 
+    def test_telegram_toss_invest_deep_links_and_inline_buttons(self):
+        from telegram_cmd_bot import (
+            build_toss_inline_keyboard,
+            build_toss_stock_url,
+            render_telegram_html_with_toss_links,
+        )
+
+        self.assertEqual(build_toss_stock_url("034020", "KR"), "https://www.tossinvest.com/stocks/A034020")
+        self.assertEqual(build_toss_stock_url("NVDA", "US"), "https://www.tossinvest.com/stocks/NVDA")
+        self.assertEqual(build_toss_stock_url("BRK-B", "US"), "https://www.tossinvest.com/stocks/BRK.B")
+
+        sample = (
+            "🚀 [3/3 급등초입·순환매·내일유망주 · 한국장]\n"
+            "• 마크로젠 (038290) 21,000원 [중소형·압축돌파 · 꼭지 <40 & 실적 +80%]\n"
+            "• 두산에너빌리티(034020) 50,400원 [대하락바닥반전]\n"
+            "• [US·SURGE] VST(VST) 2026-12-18 → +6.46%\n"
+            "1) ARM $145.20 — 반도체\n"
+            "• 거시위험: 유가WTI $68.20 · SOXX $215.30 · 하락장(BEAR) · 모드(PAPER)"
+        )
+        html_out, stocks = render_telegram_html_with_toss_links(sample)
+        self.assertIn('<a href="https://www.tossinvest.com/stocks/A038290">마크로젠 (038290)</a>', html_out)
+        self.assertIn('<a href="https://www.tossinvest.com/stocks/A034020">두산에너빌리티(034020)</a>', html_out)
+        self.assertIn('<a href="https://www.tossinvest.com/stocks/VST">VST(VST)</a>', html_out)
+        self.assertIn('<a href="https://www.tossinvest.com/stocks/ARM">ARM</a>', html_out)
+        # HTML special chars escaped safely; macro/status tokens NOT linkified
+        self.assertIn("&lt;40 &amp; 실적", html_out)
+        syms = [s[1] for s in stocks]
+        self.assertEqual(syms, ["038290", "034020", "VST", "ARM"])
+        self.assertNotIn("BEAR", syms)
+        self.assertNotIn("PAPER", syms)
+        self.assertNotIn("WTI", syms)
+        self.assertNotIn("SOXX", syms)
+
+        kb = build_toss_inline_keyboard(stocks, max_buttons=8, cols=2)
+        self.assertIsNotNone(kb)
+        self.assertEqual(len(kb["inline_keyboard"]), 2)
+        self.assertEqual(kb["inline_keyboard"][0][0]["url"], "https://www.tossinvest.com/stocks/A038290")
+        self.assertEqual(kb["inline_keyboard"][1][1]["url"], "https://www.tossinvest.com/stocks/ARM")
+
 
 if __name__ == "__main__":
     unittest.main()

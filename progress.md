@@ -1,5 +1,18 @@
 # 개발 진행 기록
 
+### 2026-12-23 12:08 KST — 텔레그램 추천 종목 토스증권 원탭 바로가기 링크 & 인라인 버튼 탑재
+
+- 시작 `2026-12-23 12:03:33 KST` / 완료 검증 진행.
+- **완료한 기능·변경 파일:**
+  - `scripts/jev_swing/telegram_cmd_bot.py`: `build_toss_stock_url()`(한국 `https://www.tossinvest.com/stocks/A{6자리코드}` · 미국 `https://www.tossinvest.com/stocks/{TICKER}`), `render_telegram_html_with_toss_links()`(본문 종목명 클릭 링크 + 안전 HTML 이스케이프 + 비종목 거시/상태 토큰 제외), `build_toss_inline_keyboard()`(카드 하단 2열 최대 8개 `📱 종목 토스` 원탭 버튼) 추가 및 `send_telegram_text()`에 `parse_mode="HTML"`, `disable_web_page_preview=True`, 실패 시 평문 자동 폴백 적용.
+  - `scripts/jev_swing/test_swing_study.py`: `test_telegram_toss_invest_deep_links_and_inline_buttons` 추가 (**45/45 통과, `1.692s`**).
+  - `docs/jev-handoff.md`, `docs/integrated-development.md`, `progress.md` 갱신.
+- **검증 결과:**
+  - 단위 테스트 **45/45 통과 (`1.692s`)**.
+  - 실카드 파싱 점검: `kr_closebet` Block 2(3종목)·Block 3(6종목), `us_morning` Block 2(3종목)·Block 3(6종목) 정확 추출 및 Block 1/4 오탐 0건 확인.
+  - 텔레그램 실전 발송(`--send-slot kr_closebet`, `BypassSandbox: true`) → **`[OK] 전송 완료: kr_closebet(한국장 14:30 종가배팅·순환매·내일유망주 · 3블록)`**.
+- **다음 작업:** 사용자 스마트폰 텔레그램에서 종목명/토스 버튼 탭 → 토스 앱 종목 화면 진입·관심등록(❤️) 확인; 필요 시 1줄 복사 종목코드(2번)도 추가.
+
 ### 2026-12-23 11:58 KST — 추천종목 1개월 고상승률 패턴 추적기(`pick_tracker.py`) 구축 · `Data-Lab` 신규봉 병합 보완 · `12/21~12/22` 실데이터 모의매매 검증
 
 - 시작 `2026-12-23 11:54:59 KST` / 완료 검증 진행.
