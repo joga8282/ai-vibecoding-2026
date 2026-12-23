@@ -90,6 +90,16 @@ CRISIS_AXES: List[dict] = [
             "supply shock", "oil surges", "hormuz", "fuel rationing",
         ),
     },
+    {
+        "id": "KR_FLASHPOINT",
+        "label": "🇰🇷한반도·대만속보(KR)",
+        "locale": ("ko", "KR", "KR:ko"),
+        "query": '("북한 미사일" OR "북한 핵실험" OR "대만 봉쇄" OR "대만 침공" OR "비상계엄" OR "호르무즈 봉쇄")',
+        "headline_terms": (
+            "북한 미사일", "북한 도발", "핵실험", "탄도미사일", "대만 봉쇄",
+            "대만 침공", "대만 해협", "비상계엄", "계엄령", "호르무즈", "전면전",
+        ),
+    },
 ]
 
 
@@ -227,14 +237,16 @@ def evaluate_crisis_radar_for_date(
     d_b1_end = (ref_d - timedelta(days=base_offset_days - 1)).isoformat()
     d_b1_start = (ref_d - timedelta(days=base_offset_days + recent_days - 1)).isoformat()
 
-    def _query_url(q_body: str, d0: str, d1: str) -> str:
+    def _query_url(q_body: str, d0: str, d1: str, locale: Tuple[str, str, str] = ("en-US", "US", "US:en")) -> str:
+        hl, gl, ceid = locale
         full_q = f"{q_body} after:{d0} before:{d1}"
-        return "https://news.google.com/rss/search?q=" + urllib.parse.quote(full_q) + "&hl=en-US&gl=US&ceid=US:en"
+        return f"https://news.google.com/rss/search?q={urllib.parse.quote(full_q)}&hl={hl}&gl={gl}&ceid={ceid}"
 
     jobs: List[Tuple[str, str, str]] = []
     for ax in CRISIS_AXES:
-        jobs.append((ax["id"], "recent", _query_url(ax["query"], d_rec_start, d_end)))
-        jobs.append((ax["id"], "base14", _query_url(ax["query"], d_b1_start, d_b1_end)))
+        loc = tuple(ax.get("locale") or ("en-US", "US", "US:en"))
+        jobs.append((ax["id"], "recent", _query_url(ax["query"], d_rec_start, d_end, loc)))
+        jobs.append((ax["id"], "base14", _query_url(ax["query"], d_b1_start, d_b1_end, loc)))
 
     raw_xml: Dict[Tuple[str, str], Optional[str]] = {}
     with ThreadPoolExecutor(max_workers=10) as ex:
@@ -270,8 +282,8 @@ def evaluate_crisis_radar_for_date(
     vix_bonus, vix_cur, oil_r10 = _load_macro_stress_bonus(as_of=ref_d, macro_path=macro_path) if include_vix_bonus else (0.0, None, None)
     # Apply VIX/WTI macro stress confirmation bonus when news itself shows genuine escalation (>=20)
     eff_vix_bonus = vix_bonus if top_ax["axis_score"] >= 20.0 else 0.0
-    # Extra escalation boost when WAR/FLASHPOINT news spikes >= 2.0x AND market VIX/Oil already reacting!
-    if top_ax["id"] in ("WAR", "FLASHPOINT") and top_ax["spike_ratio"] >= 2.0 and eff_vix_bonus >= 15.0:
+    # Extra escalation boost when WAR/FLASHPOINT/KR_FLASHPOINT news spikes >= 2.0x AND market VIX/Oil already reacting!
+    if top_ax["id"] in ("WAR", "FLASHPOINT", "KR_FLASHPOINT") and top_ax["spike_ratio"] >= 2.0 and eff_vix_bonus >= 15.0:
         eff_vix_bonus = min(32.0, eff_vix_bonus + 10.0)
 
     total_score = int(round(min(100.0, top_ax["axis_score"] + multi_bonus + eff_vix_bonus)))
@@ -308,12 +320,68 @@ def evaluate_crisis_radar_for_date(
     }
 
 
+def send_crisis_emergency_alert_if_needed(
+    doc: dict,
+    out_json: Path = CRISIS_CACHE_JSON,
+    threshold: int = 75,
+    notifier: Optional[Callable[[str], Tuple[bool, str]]] = None,
+) -> dict:
+    """Immediately push a 1x/day Telegram emergency alert when crisis_score >= threshold (default 75)."""
+    sc = int(doc.get("crisis_score") or 0)
+    today_s = str(doc.get("as_of_date") or datetime.now(KST).date().isoformat())
+    prev_sent = ""
+    if out_json and out_json.exists():
+        try:
+            prev_sent = str(json.loads(out_json.read_text(encoding="utf-8")).get("last_emergency_alert_date") or "")
+        except Exception:
+            prev_sent = ""
+    if prev_sent:
+        doc["last_emergency_alert_date"] = prev_sent
+
+    if sc < threshold or not doc.get("online", True):
+        return {"triggered": False, "reason": "below_threshold"}
+    if prev_sent == today_s:
+        return {"triggered": False, "reason": "already_sent_today"}
+
+    msg_lines = [
+        f"🚨 [긴급 블랙스완 사전 경고] ({today_s})",
+        f"• 종합 위기점수: {sc}/100점 [{doc.get('level', '🚨블랙스완 긴급경고')}]",
+        f"• 급증 축: {doc.get('top_axis_label', '')} (평소 대비 {float(doc.get('top_spike_ratio') or 0.0):.1f}배)",
+    ]
+    for h in (doc.get("top_headlines") or [])[:2]:
+        msg_lines.append(f"• 속보: {h}")
+    msg_lines.append("• 권고: 자동 매도는 실행하지 않습니다. 헤드라인·시장을 확인하고 현금 비중(30~50%) 선제 확보를 검토하세요 (PAPER 전용).")
+    alert_text = "\n".join(msg_lines)
+
+    if notifier is not None:
+        ok, info = notifier(alert_text)
+    else:
+        try:
+            from telegram_cmd_bot import load_cmd_bot_config, send_telegram_text
+
+            tok, cid = load_cmd_bot_config()
+            ok, info = send_telegram_text(tok, cid, alert_text, with_toss_links=False)
+        except Exception as err:
+            ok, info = False, type(err).__name__
+
+    if ok:
+        doc["last_emergency_alert_date"] = today_s
+    return {"triggered": True, "sent": bool(ok), "info": info}
+
+
 def refresh_macro_crisis_radar(
     out_json: Path = CRISIS_CACHE_JSON,
     macro_path: Path = MACRO_DAILY_JSON,
+    notify_emergency: bool = True,
+    emergency_threshold: int = 75,
 ) -> dict:
-    """Refresh live Global Black-Swan Crisis Radar snapshot atomically."""
+    """Refresh live Global Black-Swan Crisis Radar snapshot atomically & push emergency alert if >= 75."""
     doc = evaluate_crisis_radar_for_date(as_of=None, include_vix_bonus=True, macro_path=macro_path)
+    alert_res = (
+        send_crisis_emergency_alert_if_needed(doc, out_json=out_json, threshold=emergency_threshold)
+        if notify_emergency
+        else {"triggered": False, "reason": "disabled"}
+    )
     out_json.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_json.with_suffix(".tmp")
     tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -324,6 +392,7 @@ def refresh_macro_crisis_radar(
         "level": doc["level"],
         "top_axis": doc["top_axis_label"],
         "spike_ratio": doc["top_spike_ratio"],
+        "emergency_alert": alert_res,
     }
 
 
@@ -358,7 +427,7 @@ def format_crisis_radar_reply(json_path: Path = CRISIS_CACHE_JSON) -> str:
         f"• 종합 위기점수: {d.get('crisis_score', 0)}/100점 [{d.get('level', '🟢평온')}]",
         f"• 행동 가이드: {d.get('advice', '')}",
         "",
-        "📊 [5대 위기 축별 최근3일 vs 2주전 3일 급증배수 (대만·북한·중동 포함)]",
+        "📊 [6대 위기 축별 최근3일 vs 2주전 3일 급증배수 (한반도·대만·중동 포함)]",
     ]
     for ax in d.get("axes") or []:
         b_cnt = ax.get("base_3d", ax.get("base_14d", 0))

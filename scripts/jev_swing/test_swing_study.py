@@ -2725,6 +2725,64 @@ class TestJevSwingStudy(unittest.TestCase):
         self.assertEqual(st["states"][-1], "RECOVERY_PULLBACK")
         self.assertNotEqual(st["regimes"][-1], "BEAR")
 
+    def test_crisis_emergency_push_dedup_and_ai_ops_e1_migration(self):
+        import json
+        import tempfile
+        from ai_ops import _sync_challenger_specs_in_place
+        from macro_crisis_radar import CRISIS_AXES, send_crisis_emergency_alert_if_needed
+
+        # 1) KR Korean-language flashpoint axis exists alongside global 5 axes (total 6)
+        axis_ids = [a["id"] for a in CRISIS_AXES]
+        self.assertEqual(len(axis_ids), 6)
+        self.assertIn("KR_FLASHPOINT", axis_ids)
+        self.assertIn("FLASHPOINT", axis_ids)
+
+        # 2) Emergency push fires once at >= 75 and strictly deduplicates same-day repeat
+        with tempfile.TemporaryDirectory() as td:
+            jp = Path(td) / "crisis.json"
+            sent_msgs = []
+            doc_hi = {
+                "as_of_date": "2026-12-23",
+                "online": True,
+                "crisis_score": 82,
+                "level": "🚨블랙스완 긴급경고",
+                "top_axis_label": "🇰🇷한반도·대만속보(KR)",
+                "top_spike_ratio": 5.4,
+                "top_headlines": ["테스트 긴급 속보"],
+            }
+            r1 = send_crisis_emergency_alert_if_needed(doc_hi, out_json=jp, threshold=75, notifier=lambda m: (sent_msgs.append(m) or True, "OK"))
+            self.assertTrue(r1["triggered"])
+            self.assertTrue(r1["sent"])
+            self.assertEqual(len(sent_msgs), 1)
+            jp.write_text(json.dumps(doc_hi, ensure_ascii=False), encoding="utf-8")
+
+            r2 = send_crisis_emergency_alert_if_needed(dict(doc_hi), out_json=jp, threshold=75, notifier=lambda m: (sent_msgs.append(m) or True, "OK"))
+            self.assertFalse(r2["triggered"])
+            self.assertEqual(r2["reason"], "already_sent_today")
+            self.assertEqual(len(sent_msgs), 1)
+
+        # 3) Legacy M6 CHAL_US_WIDE_TRAIL migrates seamlessly to E1 SPY parking preserving shares!
+        legacy_ops = {
+            "challengers": {
+                "CHAL_US_WIDE_TRAIL": {
+                    "book_name": "CHAL_US_WIDE_TRAIL",
+                    "kind": "core_satellite",
+                    "core_shares": 15,
+                    "core_entry_price": 730.0,
+                    "core_pending_init": False,
+                    "policy": {"max_hold_days": 60},
+                }
+            }
+        }
+        n_mig = _sync_challenger_specs_in_place(legacy_ops)
+        self.assertEqual(n_mig, 1)
+        b = legacy_ops["challengers"]["CHAL_US_WIDE_TRAIL"]
+        self.assertEqual(b["kind"], "swing")
+        self.assertEqual(b["idle_cash_park_symbol"], "SPY")
+        self.assertEqual(b["parked_shares"], 15.0)
+        self.assertEqual(b["core_shares"], 0)
+        self.assertEqual(b["policy"]["max_hold_days"], 90)
+
 
 if __name__ == "__main__":
     unittest.main()

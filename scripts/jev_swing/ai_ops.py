@@ -1201,6 +1201,31 @@ def build_ops_review(champ_state: dict, ops_state: dict) -> dict:
     }
 
 
+def _sync_challenger_specs_in_place(ops_state: dict) -> int:
+    """Safely migrate existing persisted Challenger books when CHALLENGER_SPECS evolves (e.g. M6 -> E1 SPY parking)."""
+    migrated = 0
+    chals = ops_state.get("challengers") or {}
+    for cname, spec in CHALLENGER_SPECS.items():
+        book = chals.get(cname)
+        if not isinstance(book, dict):
+            continue
+        park_sym = str(spec.get("idle_cash_park_symbol") or "").strip()
+        if park_sym and (book.get("idle_cash_park_symbol") != park_sym or book.get("kind") != spec.get("kind")):
+            # Preserve 100% of existing core_shares seamlessly as parked_shares (zero equity discontinuity!)
+            old_core = float(book.get("core_shares") or 0.0)
+            old_px = float(book.get("core_entry_price") or 0.0)
+            book["kind"] = spec["kind"]
+            book["policy"] = dict(spec["policy"])
+            book["idle_cash_park_symbol"] = park_sym
+            book["parked_shares"] = float(book.get("parked_shares") or 0.0) + old_core
+            if old_px > 0.0 and float(book.get("parked_last_price") or 0.0) <= 0.0:
+                book["parked_last_price"] = old_px
+            book["core_shares"] = 0
+            book["core_pending_init"] = False
+            migrated += 1
+    return migrated
+
+
 def run_ai_ops_cycle(
     champion_dir: Path = CHAMP_PAPER_DIR,
     incoming_dir: Optional[Path] = None,
@@ -1222,6 +1247,8 @@ def run_ai_ops_cycle(
         ops_state = init_ai_ops(champion_dir=champion_dir, ops_dir=ops_dir, report_dir=report_dir, panel_loader=panel_loader)
     else:
         ops_state = json.loads(ops_state_path.read_text(encoding="utf-8"))
+        if _sync_challenger_specs_in_place(ops_state) > 0:
+            ops_state_path.write_text(json.dumps(ops_state, ensure_ascii=False, indent=2), encoding="utf-8")
 
     inc_root = incoming_dir if incoming_dir is not None else (champion_dir / "incoming")
     models_dir = ops_dir / "models"

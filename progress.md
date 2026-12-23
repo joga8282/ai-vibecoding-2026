@@ -1,5 +1,27 @@
 # 개발 진행 기록
 
+### 2026-12-23 18:35 KST — P1(한국어 한반도·대만 속보 축 + `75점↑` 긴급 즉시 푸시) & P2(`ai-ops` `E1` 자동 전환 가드) 보충 완료
+
+- 시작 `2026-12-23 18:31:20 KST` / 완료 검증.
+- **완료한 기능·변경 파일:**
+  - `scripts/jev_swing/macro_crisis_radar.py`: 6번째 축 **`🇰🇷한반도·대만속보(KR)`** (Google News Korea RSS: 북한 미사일·핵실험·대만 봉쇄/침공·비상계엄·호르무즈 봉쇄) 추가 및 `send_crisis_emergency_alert_if_needed()` (`crisis_score >= 75` 돌파 시 당일 1회 별도 긴급 경고 즉시 푸시 + 일별 중복 차단) 구현.
+  - `scripts/jev_swing/ai_ops.py`: `_sync_challenger_specs_in_place()` 추가해 기존 `ops_state.json`의 구 `M6` `CHAL_US_WIDE_TRAIL` 보유 `SPY` 주식 수량을 100% 보존하며 `E1(SPY파킹 + S1 와이드저격)`으로 무중단 전환.
+  - `scripts/jev_swing/test_swing_study.py`: `test_crisis_emergency_push_dedup_and_ai_ops_e1_migration` 추가 (**49/49 통과, `1.799s`**).
+  - `docs/jev-handoff.md`, `docs/integrated-development.md`, `progress.md` 갱신.
+- **검증 결과:** 단위 테스트 **49/49 통과 (`1.799s`)**, 실시간 6대 축 스캔(`BypassSandbox: true`) **`0/100점 [🟢평온]`** (전 축 `0.3~1.0배`, 오경보 0건) 확인 및 GitHub 푸시 완료.
+- **다음 작업:** 운영 PC(Windows) `git pull origin jev-swing-sync` + `--install-windows-task` 1회 실행 후 1개월(20거래일) 실전 데이터(`/lab`, `/picks`, `/crisis`) 누적 모니터링.
+
+### 2026-12-23 18:30 KST — 전체 시스템 잔여 검증·보충 항목 및 1개월 전진 검증 우선순위 점검
+
+- 시작 `2026-12-23 18:29:36 KST` / 완료 검증.
+- **현황 점검:** 단위 테스트 48/48 통과, 로컬 핵심 산출물(`indices_daily.json`, `macro_crisis_radar.json`, `us_to_kr_morning_bridge.json`, `picks_summary.json`, `lab_state.json`) 최신 상태 확인.
+- **남은 보충·검증 우선순위 정리:**
+  - **P0 (운영 반영):** 윈도우 24시간 운영 PC `git pull` + `--install-windows-task` (`14:30` 반영) 후 실제 하루 5회 자동 발송 무중단 확인.
+  - **P1 (위기 레이더 보강):** 한국어 속보 축(북한·대만·한반도 비상) 추가 및 `75점↑` 긴급경고 발생 시 정기 시각 전 별도 즉시 푸시.
+  - **P2 (장부 정합성):** 기존 `ai-ops/ops_state.json`의 `CHAL_US_WIDE_TRAIL`이 구 `M6`에서 신 `E1(SPY파킹)`으로 깔끔히 전환되는지 점검.
+  - **보류(과최적화 금지):** 매매 전략 파라미터 추가 튜닝은 중단하고 향후 1개월(20거래일) `Data-Lab`(13계좌)·`Pick Tracker`(400건+)·위기 레이더 오경보율 실측 우선.
+- **변경 파일:** `progress.md` (코드·원장 미변경, PAPER 전용).
+
 ### 2026-12-23 18:22 KST — 위기 레이더 5대 축 확장(`🌏화약고: 대만·북한·중동` 신설) 및 전쟁·거시 동반 확증 강화 (`2022-02-22 44점→72점 🟠경계`)
 
 - 시작 `2026-12-23 18:17:16 KST` / 완료 검증.
