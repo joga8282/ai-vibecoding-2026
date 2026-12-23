@@ -88,6 +88,7 @@ COMMANDS_HELP = (
     "• /paper — 📊 한·미 모의투자 마감 결과 요약 카드 (챔피언·도전자·Data-Lab)\n"
     "• /lab — 🧪 Data-Lab v2 (병렬 모의 12계좌 · 1달 실시간 검증실 · 판정 원장)\n"
     "• /surge — 🚀 흑자·실적개선 4대 급등초입 후보 & 대시세 꼭지점수(0~100)\n"
+    "• /morning — 🇺🇸→🇰🇷 간밤 미국장 수혜 · 한국 차트바닥 대장주 후보 TOP 3\n"
     "• /next — 🔄🌱 미상승 순환매 후발주 & 내일 급등초입 발사직전 유망주\n"
     "• /picks — 📈 추천종목 1개월 고상승률 패턴 추적·랭킹 (Pick Tracker)\n"
     "• /theme — 🔥 한·미 주도 테마 TOP 4 & 대장·후발주\n"
@@ -1350,6 +1351,15 @@ def format_market_brief_blocks(
 
     # ---------- BLOCK 3: 급등초입 · 순환매 후발주 · 내일 발사직전 유망주 ----------
     b3: List[str] = [f"🚀 [3/{n_tot} 급등초입·순환매·내일유망주 · {mkt_ko}]"]
+    if slot == "kr_pre" and market == "KR":
+        try:
+            from us_to_kr_morning_bridge import format_morning_bridge_lines
+
+            mb_lines = format_morning_bridge_lines(compact=False)
+            if mb_lines:
+                b3.extend(mb_lines)
+        except Exception:
+            pass
     _, theme_lines = load_market_theme_lines(market, theme_json_path=theme_json_path, top_n=3)
     if theme_lines:
         short_th = []
@@ -1363,14 +1373,15 @@ def format_market_brief_blocks(
         cand_rows = [ln for ln in surge_lines if not ln.startswith("ℹ️") and not ln.startswith("  [주요 급등주") and not ln.startswith("  - ")]
         b3.extend(cand_rows[:6])
 
-    try:
-        from rotation_prelaunch import format_rotation_prelaunch_lines
+    if slot != "kr_pre":
+        try:
+            from rotation_prelaunch import format_rotation_prelaunch_lines
 
-        rot_lines = format_rotation_prelaunch_lines(market, top_rot=2, top_pre=2)
-        if rot_lines:
-            b3.extend(rot_lines)
-    except Exception:
-        pass
+            rot_lines = format_rotation_prelaunch_lines(market, top_rot=2, top_pre=2)
+            if rot_lines:
+                b3.extend(rot_lines)
+        except Exception:
+            pass
 
     if len(b3) <= 2:
         b3.append("• 흑자·실적개선 급등초입/순환매 후보 없음 (상세 /surge · /next)")
@@ -1489,6 +1500,10 @@ def handle_authorized_command(
         return format_data_lab_telegram_summary(compact=False)
     if cmd == "/surge":
         return format_surge_reply()
+    if cmd in ("/morning", "/bridge"):
+        from us_to_kr_morning_bridge import format_morning_bridge_reply
+
+        return format_morning_bridge_reply()
     if cmd in ("/next", "/rotation"):
         from rotation_prelaunch import format_rotation_reply
 
@@ -1591,6 +1606,7 @@ def run_polling() -> None:
                 {"command": "paper", "description": "한·미 모의투자 마감 결과 요약 카드"},
                 {"command": "lab", "description": "Data-Lab v2 12계좌 1달 실시간 검증실"},
                 {"command": "surge", "description": "흑자·실적개선 4대 급등초입 후보 & 꼭지점수"},
+                {"command": "morning", "description": "간밤 미국장 수혜·한국 차트바닥 대장주 TOP 3"},
                 {"command": "next", "description": "미상승 순환매 후발주 & 내일 급등초입 유망주"},
                 {"command": "picks", "description": "추천종목 1개월 고상승률 패턴 추적·랭킹"},
                 {"command": "theme", "description": "한·미 주도 테마 TOP 4 및 대장·후발주"},

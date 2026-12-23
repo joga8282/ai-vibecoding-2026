@@ -2538,6 +2538,122 @@ class TestJevSwingStudy(unittest.TestCase):
         self.assertEqual(kb["inline_keyboard"][0][0]["url"], "https://www.tossinvest.com/stocks/A038290")
         self.assertEqual(kb["inline_keyboard"][1][1]["url"], "https://www.tossinvest.com/stocks/ARM")
 
+    def test_us_to_kr_morning_bridge_bottom_leaders(self):
+        import json
+        import tempfile
+        import numpy as np
+        from data import MarketPanel
+        from telegram_cmd_bot import handle_authorized_command
+        from us_to_kr_morning_bridge import (
+            format_morning_bridge_lines,
+            scan_us_to_kr_morning_bridge,
+        )
+
+        # Synthetic 140-day US panel where VST & CEG (전력·원전) surge overnight (+7%, +5%)
+        n_days = 140
+        dates = [f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}" for i in range(n_days)]
+        us_syms = ["VST", "CEG", "NVDA", "LLY"]
+        us_c = np.full((n_days, 4), 100.0, dtype=np.float64)
+        us_c[-1, 0] = 107.5  # VST +7.5%
+        us_c[-1, 1] = 105.0  # CEG +5.0%
+        us_c[-1, 2] = 99.0   # NVDA -1.0%
+        us_c[-1, 3] = 99.5   # LLY -0.5%
+        us_panel = MarketPanel(
+            market="US",
+            dates=dates,
+            symbols=us_syms,
+            seen_mask=np.ones(4, dtype=bool),
+            open_=us_c.copy(),
+            high=us_c * 1.01,
+            low=us_c * 0.99,
+            close=us_c,
+            volume=np.full((n_days, 4), 1_000_000.0),
+            bench_open=np.full(n_days, 500.0),
+            bench_high=np.full(n_days, 505.0),
+            bench_low=np.full(n_days, 498.0),
+            bench_close=np.full(n_days, 503.0),
+            bench_volume=np.full(n_days, 10_000_000.0),
+        )
+
+        # Synthetic 140-day KR panel:
+        # 034020 (두산에너빌리티, 전력·원전): deep -35% pullback -> bottom bounce reclaiming MA20 with volume!
+        # 267260 (HD현대일렉트릭, 전력·원전): already skyrocketed +180% at climax -> MUST be filtered out!
+        # 010120 (LS ELECTRIC, 전력·원전): compressed tight base near MA20 -> passes!
+        # 005930 (삼성전자, 반도체): different sector -> not mapped unless semi is hot
+        kr_syms = ["034020", "267260", "010120", "005930"]
+        rng = np.random.default_rng(7)
+        wobble = 1.0 + rng.uniform(-0.012, 0.012, size=(n_days, 4))
+        kr_c = np.full((n_days, 4), 50000.0, dtype=np.float64) * wobble
+        # 034020: peaked at 80,000 -> dropped to 48,000 -> reclaiming MA20 at 51,500
+        kr_c[:40, 0] = 80000.0 * wobble[:40, 0]
+        kr_c[40:120, 0] = np.linspace(80000.0, 48000.0, 80) * wobble[40:120, 0]
+        kr_c[120:-1, 0] = 49500.0 * wobble[120:-1, 0]
+        kr_c[-1, 0] = 51200.0
+        # 267260: parabolic rally (+200% in 20d -> overheated top!)
+        kr_c[-25:, 1] = np.linspace(50000.0, 150000.0, 25)
+        # 010120: compressed base in lower half of 60d range -> reclaiming MA20
+        kr_c[60:110, 2] = 55000.0 * wobble[60:110, 2]
+        kr_c[110:-1, 2] = 50000.0 * wobble[110:-1, 2]
+        kr_c[-1, 2] = 50800.0
+        kr_v = np.full((n_days, 4), 200_000.0, dtype=np.float64)
+        kr_v[-1, 0] = 450_000.0  # volume ignition on bottom bounce
+        kr_v[-1, 2] = 320_000.0
+        kr_panel = MarketPanel(
+            market="KR",
+            dates=dates,
+            symbols=kr_syms,
+            seen_mask=np.ones(4, dtype=bool),
+            open_=kr_c.copy(),
+            high=kr_c * 1.01,
+            low=kr_c * 0.99,
+            close=kr_c,
+            volume=kr_v,
+            bench_open=np.full(n_days, 2500.0),
+            bench_high=np.full(n_days, 2520.0),
+            bench_low=np.full(n_days, 2490.0),
+            bench_close=np.full(n_days, 2510.0),
+            bench_volume=np.full(n_days, 10_000_000.0),
+        )
+        kr_meta = {
+            "034020": {"name": "두산에너빌리티", "tier": "대형주"},
+            "267260": {"name": "HD현대일렉트릭", "tier": "대형주"},
+            "010120": {"name": "LS ELECTRIC", "tier": "대형주"},
+            "005930": {"name": "삼성전자", "tier": "대형주"},
+        }
+        kr_fund = {
+            s: {
+                "dart_records": [
+                    {"effective_date": dates[5], "year": 2025, "reprt_code": "11014", "revenue": 5000e9, "net_income": 500e9, "equity": 5000e9},
+                    {"effective_date": dates[50], "year": 2026, "reprt_code": "11014", "revenue": 6500e9, "net_income": 900e9, "equity": 5500e9},
+                ]
+            }
+            for s in kr_syms
+        }
+        res = scan_us_to_kr_morning_bridge(
+            us_panel=us_panel,
+            kr_panel=kr_panel,
+            kr_meta=kr_meta,
+            kr_raw_fund=kr_fund,
+            us_news_map={"VST": {"news_score": 15, "headline": "Nuclear power deal"}},
+            with_live_kr_news=False,
+            top_n=3,
+        )
+        self.assertEqual(res["mapped_us_themes"][0]["id"], "POWER_NUCLEAR")
+        syms = [x["symbol"] for x in res["top3_leaders"]]
+        self.assertIn("034020", syms)
+        self.assertIn("010120", syms)
+        self.assertNotIn("267260", syms)  # parabolic overheated top must be excluded!
+
+        with tempfile.TemporaryDirectory() as td:
+            jp = Path(td) / "bridge.json"
+            jp.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+            lns = format_morning_bridge_lines(jp)
+            txt = "\n".join(lns)
+            self.assertIn("전력·원전·인프라", txt)
+            self.assertIn("두산에너빌리티(034020)", txt)
+            cmd_r = handle_authorized_command(12345, "private", "/morning", allowed_chat_id=12345)
+            self.assertIsNotNone(cmd_r)
+
 
 if __name__ == "__main__":
     unittest.main()

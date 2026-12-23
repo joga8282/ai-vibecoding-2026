@@ -204,6 +204,42 @@ def collect_current_radar_picks(
         except Exception:
             pass
 
+    # Also capture US->KR Morning Chart-Bottom Top 3 Leader Bridge picks for 1-month hit-rate tracking
+    bridge_json = ROOT_DIR / ".ai-observer" / "studies" / "jev-swing" / "macro-v3" / "us_to_kr_morning_bridge.json"
+    if bridge_json.exists() and surge_json == EARNINGS_TOP_JSON:
+        try:
+            bd = json.loads(bridge_json.read_text(encoding="utf-8"))
+            as_of = str(bd.get("kr_as_of_date") or "")
+            if as_of:
+                for c in (bd.get("top3_leaders") or [])[:3]:
+                    if c.get("bad_news_block"):
+                        continue
+                    px = float(c.get("close") or 0.0)
+                    if px <= 0.0:
+                        continue
+                    out.append(
+                        _blank_pick_record(
+                            market="KR",
+                            as_of=as_of,
+                            source="MORNING_BRIDGE",
+                            symbol=str(c["symbol"]),
+                            name=str(c.get("name") or c["symbol"]),
+                            ref_close=px,
+                            tier=c.get("tier"),
+                            sector=c.get("kr_sector"),
+                            engines="MORNING_BRIDGE",
+                            eff_sector_score=None,
+                            overheat_score=c.get("overheat_score"),
+                            top_score=c.get("top_score"),
+                            box20_pct=c.get("box20_pct"),
+                            news_score=c.get("news_score") or 0,
+                            profit_yoy_pct=c.get("profit_yoy_pct"),
+                            vol_ratio=c.get("vol_ratio_3d_max"),
+                        )
+                    )
+        except Exception:
+            pass
+
     return out
 
 

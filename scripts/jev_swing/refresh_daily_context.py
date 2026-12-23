@@ -348,7 +348,22 @@ def refresh_all_daily_context(
             rot_res = refresh_rotation_prelaunch(markets=("KR", "US"), check_live=True, incoming_dir=incoming_dir)
         except Exception as exc:
             rot_res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-    return {"ok": True, "macro": m_res, "themes": t_res, "surge_radar": s_res, "rotation_prelaunch": rot_res}
+        try:
+            from us_to_kr_morning_bridge import refresh_us_to_kr_morning_bridge
+
+            bridge_res = refresh_us_to_kr_morning_bridge(incoming_dir=incoming_dir, with_live_news=True)
+        except Exception as exc:
+            bridge_res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    else:
+        bridge_res = None
+    return {
+        "ok": True,
+        "macro": m_res,
+        "themes": t_res,
+        "surge_radar": s_res,
+        "rotation_prelaunch": rot_res,
+        "morning_bridge": bridge_res,
+    }
 
 
 if __name__ == "__main__":

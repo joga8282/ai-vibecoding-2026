@@ -498,6 +498,15 @@ def run_briefing_slot(
             if ctx_r and ctx_r.get("ok"):
                 meta["context_refreshed_date"] = today_kst
 
+        # At 08:30 KST (`kr_pre`), refresh US overnight -> KR chart-bottom Top 3 leader bridge!
+        if slot == "kr_pre" and paper_dir.resolve() == CHAMP_PAPER_DIR.resolve():
+            try:
+                from us_to_kr_morning_bridge import refresh_us_to_kr_morning_bridge
+
+                refresh_us_to_kr_morning_bridge(incoming_dir=incoming_dir, with_live_news=True)
+            except Exception:
+                pass
+
         # At 14:30 KST (`kr_closebet`), run fresh live intraday anti-chase rotation & tomorrow pre-launch scan!
         if slot == "kr_closebet" and paper_dir.resolve() == CHAMP_PAPER_DIR.resolve():
             try:

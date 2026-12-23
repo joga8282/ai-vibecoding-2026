@@ -138,3 +138,6 @@
 - **2026-12-23 12:08 KST — 텔레그램 토스증권 원탭 바로가기 링크 & 인라인 버튼 탑재:**
   - `scripts/jev_swing/telegram_cmd_bot.py`: `build_toss_stock_url()`(KR `A{code}` · US `{ticker}`), `render_telegram_html_with_toss_links()`, `build_toss_inline_keyboard()` 추가. 본문 종목명 클릭 링크 + 카드 하단 2열 `📱 종목 토스` 버튼(웹 미리보기 비활성·평문 폴백 포함).
   - `scripts/jev_swing/test_swing_study.py`: **45/45 통과 (`1.692s`)** + `kr_closebet` 실전 텔레그램 발송 검증 완료. PAPER 전용 유지.
+- **2026-12-23 16:08 KST — 간밤 미국장 수혜·뉴스 → 한국 차트바닥 대장주 후보 TOP 3 브리지(`us_to_kr_morning_bridge.py`) 구축:**
+  - `scripts/jev_swing/us_to_kr_morning_bridge.py` (신규): 미국 8대 테마(`반도체·AI칩`, `전력·원전·인프라`, `방산·우주·조선`, `사이버보안·클라우드AI`, `바이오`, `로봇·자동차·2차전지`, `금융`, `에너지·소비재`)의 간밤 수익률·대장주·속보를 한국 543전종목 업종으로 매핑해 흑자·비과열·차트바닥 출발 구간(52주 깊은조정 바닥반전 / 60일 바닥압축 + 20일선 돌파 + 거래량) 대장주 후보 TOP 3 추출.
+  - `scripts/jev_swing/refresh_daily_context.py`, `scripts/jev_swing/run_daily_catchup.py`(`08:30 kr_pre` 직전 자동 갱신), `scripts/jev_swing/telegram_cmd_bot.py`(`kr_pre` 카드 3/3 + `/morning` 명령 + 토스 버튼 자동 연동), `scripts/jev_swing/pick_tracker.py`(`MORNING_BRIDGE` 1달 적중률 추적 연동), `scripts/jev_swing/test_swing_study.py` (**46/46 통과, `1.670s`**). PAPER 전용 유지.
