@@ -147,3 +147,8 @@
   - `scripts/jev_swing/macro_crisis_radar.py` (신규): 6대 블랙스완 축(`⚔️글로벌전쟁·침공`, `🌏화약고: 대만·북한·중동`, `🦠팬데믹·봉쇄`, `🏦금융·은행위기`, `🛢️오일·금리쇼크`, `🇰🇷한반도·대만속보(KR)`) 동일 3일 창 급증배수 + VIX·유가 동반 확증 + `75점↑` 당일 1회 긴급 즉시 푸시(`/crisis` + 카드 1). 블라인드 재현 5/5 통과 및 실시간 6축 `0점 🟢평온`.
   - `scripts/jev_swing/ai_ops.py`, `scripts/jev_swing/data_lab.py`: `idle_cash_park_symbol="SPY"` + 기존 `ops_state.json` 무중단 `M6→E1` 마이그레이션 가드(`_sync_challenger_specs_in_place`) 추가. 단위 테스트 **49/49 통과 (`1.799s`)**. PAPER 전용 유지.
   - `scripts/jev_swing/reversal_channel_test.py`, `scripts/jev_swing/index_channel_gate.py`, `scripts/jev_swing/refresh_daily_context.py`, `scripts/jev_swing/telegram_cmd_bot.py`: 6상태 `RECOVERY_PULLBACK(🟡선별·종목장세)` + `refresh_indices_daily()` 자동갱신 + 단위 테스트 **48/48 통과 (`1.707s`)**. PAPER 전용 유지.
+
+
+### 2026-12-25 텔레그램 카드 1 지수 과열/침체(`0~100`) + 시장폭(`br20`) 꼭지·대바닥 경보 1줄 추가 완료
+- 변경 파일: `scripts/jev_swing/index_channel_gate.py`(`compute_index_overheat_score`, `classify_index_overheat_badge`, `format_index_overheat_breadth_line`), `scripts/jev_swing/telegram_cmd_bot.py`(카드 `1/3`·`1/4` 및 레거시 브리핑 `• 지수온도·확산` 1줄 연동), `scripts/jev_swing/test_swing_study.py`(테스트 #50 추가, **50/50 통과, `3.826s`**).
+- 검증: 2026 실제 변곡점 블라인드 재현 — `04-27`(코스닥 `1,229`) `92점 🔥지수 꼭지과열 경보`, `06-19`(코스피 `9,385` · `br20=19.7%`) `🚨속빈강정 꼭지경고`, `11-23`(양시장 대바닥) `1점 💎지수 극침체 대바닥 감시`, 현재(`12-23`) `코스피 40점 · 코스닥 47점 · 20선위 72.4%(🟢확산양호)`. 본진 매매 엔진·동결 챔피언·실주문 잠금 변경 없음(PAPER 전용).

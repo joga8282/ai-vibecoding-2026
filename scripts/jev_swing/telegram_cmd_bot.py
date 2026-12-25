@@ -940,12 +940,21 @@ def format_market_brief(
     if macro_line:
         lines.append(f"• 거시 위험지수(0~100): {macro_line}")
     try:
-        from index_channel_gate import format_index_channel_telegram_lines
+        from index_channel_gate import (
+            format_index_channel_telegram_lines,
+            format_index_overheat_breadth_line,
+        )
 
         idx_ch_lines = format_index_channel_telegram_lines(market)
         if idx_ch_lines:
             lines.append("• 📐 [종합지수 추세선 지지/저항 위치 (60일 채널)]")
             lines.extend(idx_ch_lines)
+        idx_temp_line = format_index_overheat_breadth_line(
+            market,
+            breadth_ma20_pct=ms.get("breadth_ma20_pct"),
+        )
+        if idx_temp_line:
+            lines.append(idx_temp_line)
     except Exception:
         pass
 
@@ -1308,6 +1317,18 @@ def format_market_brief_blocks(
     else:
         overall_zone = "🔴 매매 금지권" if int(ms.get("size_pct", 0)) == 0 else ("🟢 매매 안정권" if int(ms.get("size_pct", 0)) >= 80 else "🟡 선별·분할권")
         b1.append(f"• 종합 구간: {overall_zone} · {ms.get('regime_label', '—')} (비중 {ms.get('size_pct', 0)}%)")
+
+    try:
+        from index_channel_gate import format_index_overheat_breadth_line
+
+        idx_temp_line = format_index_overheat_breadth_line(
+            market,
+            breadth_ma20_pct=ms.get("breadth_ma20_pct"),
+        )
+        if idx_temp_line:
+            b1.append(idx_temp_line)
+    except Exception:
+        pass
 
     if macro_head:
         if "🔴 매매 금지권" in overall_zone and "🟢매매 안정권" in macro_head:

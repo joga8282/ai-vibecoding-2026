@@ -2783,6 +2783,64 @@ class TestJevSwingStudy(unittest.TestCase):
         self.assertEqual(b["core_shares"], 0)
         self.assertEqual(b["policy"]["max_hold_days"], 90)
 
+    def test_index_overheat_and_breadth_divergence_alert_card1(self):
+        import json
+        import tempfile
+        import numpy as np
+        from index_channel_gate import (
+            INDICES_JSON,
+            classify_index_overheat_badge,
+            compute_index_overheat_score,
+            format_index_overheat_breadth_line,
+        )
+
+        # 1) Synthetic parabolic peak -> TOP_HEAT (>=85) & hollow-top breadth divergence (<25%)
+        n = 140
+        ds = [f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}" for i in range(n)]
+        c_hot = np.linspace(1000.0, 1050.0, n)
+        c_hot[-25:] = np.linspace(1050.0, 1450.0, 25)
+        oh_hot = compute_index_overheat_score(c_hot, c_hot * 1.01, c_hot * 0.99)
+        self.assertGreaterEqual(float(oh_hot[-1]), 85.0)
+        self.assertEqual(classify_index_overheat_badge(float(oh_hot[-1]))[0], "TOP_HEAT")
+
+        # 2) Synthetic crash trough -> DEEP_BOTTOM (<=10)
+        c_bot = np.linspace(1200.0, 1180.0, n)
+        c_bot[-30:] = np.linspace(1180.0, 720.0, 30)
+        oh_bot = compute_index_overheat_score(c_bot, c_bot * 1.01, c_bot * 0.99)
+        self.assertLessEqual(float(oh_bot[-1]), 10.0)
+        self.assertEqual(classify_index_overheat_badge(float(oh_bot[-1]))[0], "DEEP_BOTTOM")
+
+        with tempfile.TemporaryDirectory() as td:
+            jp = Path(td) / "idx.json"
+            bars_hot = {d: {"o": float(c_hot[i]), "h": float(c_hot[i] * 1.01), "l": float(c_hot[i] * 0.99), "c": float(c_hot[i]), "v": 1e6} for i, d in enumerate(ds)}
+            bars_bot = {d: {"o": float(c_bot[i]), "h": float(c_bot[i] * 1.01), "l": float(c_bot[i] * 0.99), "c": float(c_bot[i]), "v": 1e6} for i, d in enumerate(ds)}
+            jp.write_text(
+                json.dumps({"indices": {"KOSPI": {"bars": bars_hot}, "KOSDAQ": {"bars": bars_hot}}}),
+                encoding="utf-8",
+            )
+            ln_top = format_index_overheat_breadth_line("KR", breadth_ma20_pct=19.7, path=jp)
+            self.assertIn("🔥꼭지과열", ln_top)
+            self.assertIn("🚨속빈강정 꼭지경고", ln_top)
+            self.assertIn("20선위 종목 19.7%(🔴확산부진)", ln_top)
+
+            jp.write_text(
+                json.dumps({"indices": {"KOSPI": {"bars": bars_bot}, "KOSDAQ": {"bars": bars_bot}}}),
+                encoding="utf-8",
+            )
+            ln_bot = format_index_overheat_breadth_line("KR", breadth_ma20_pct=15.0, path=jp)
+            self.assertIn("💎극침체·대바닥감시", ln_bot)
+            self.assertIn("💎지수 극침체 대바닥 감시", ln_bot)
+            self.assertNotIn("🚨속빈강정", ln_bot)
+
+        # 3) If local historical indices_daily.json is present, verify real 2026 turning points!
+        if INDICES_JSON.exists():
+            ln_kq_top = format_index_overheat_breadth_line("KR", breadth_ma20_pct=55.0, as_of_date="2026-04-27")
+            self.assertIn("🔥꼭지과열", ln_kq_top)
+            ln_kp_top = format_index_overheat_breadth_line("KR", breadth_ma20_pct=19.7, as_of_date="2026-06-19")
+            self.assertIn("🚨속빈강정 꼭지경고", ln_kp_top)
+            ln_bot_26 = format_index_overheat_breadth_line("KR", breadth_ma20_pct=18.0, as_of_date="2026-11-23")
+            self.assertIn("💎지수 극침체 대바닥 감시", ln_bot_26)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -349,6 +349,140 @@ def refresh_indices_daily(
     return {"ok": True, "added": added_map}
 
 
+def compute_index_overheat_score(
+    close: np.ndarray,
+    high: Optional[np.ndarray] = None,
+    low: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Strictly causal 0~100 index overheat/oversold score (identical weights to compute_stock_overheat_score).
+
+    Components (zero look-ahead):
+      - 35% 60d linear regression channel z-score (-1.0 -> 0, +1.5 -> 100)
+      - 30% 60d/120d support-resistance range position (0~100)
+      - 20% 20d MA extension (0% -> 0, +15% -> 100)
+      - 15% Wilder-style 14d RSI (40 -> 0, 80 -> 100)
+    """
+    c = np.asarray(close, dtype=np.float64)
+    h = np.asarray(high, dtype=np.float64) if high is not None else c.copy()
+    l = np.asarray(low, dtype=np.float64) if low is not None else c.copy()
+    c2, h2, l2 = c[:, None], h[:, None], l[:, None]
+
+    ch60 = compute_causal_regression_channel(c2, window=60, k_up=1.35, k_dn=1.15)
+    trend_upper = np.clip((ch60["z"][:, 0] + 1.0) / 2.5, 0.0, 1.0) * 100.0
+
+    h60 = _rolling_max(h2, 60)[:, 0]
+    l60 = _rolling_min(l2, 60)[:, 0]
+    pos60 = np.where(
+        np.isfinite(h60) & np.isfinite(l60) & (h60 > l60),
+        np.clip((c - l60) / np.maximum(h60 - l60, 1e-9), 0.0, 1.0) * 100.0,
+        np.nan,
+    )
+    h120 = _rolling_max(h2, 120)[:, 0]
+    l120 = _rolling_min(l2, 120)[:, 0]
+    pos120 = np.where(
+        np.isfinite(h120) & np.isfinite(l120) & (h120 > l120),
+        np.clip((c - l120) / np.maximum(h120 - l120, 1e-9), 0.0, 1.0) * 100.0,
+        pos60,
+    )
+    sr_upper = np.where(np.isfinite(pos60) & np.isfinite(pos120), 0.50 * pos60 + 0.50 * pos120, pos60)
+
+    ma20 = _rolling_mean(c2, 20)[:, 0]
+    ma20_ext = np.where(
+        np.isfinite(ma20) & (ma20 > 0),
+        np.clip((c / ma20 - 1.0) / 0.15, 0.0, 1.0) * 100.0,
+        np.nan,
+    )
+
+    diff = np.diff(c, prepend=np.nan)
+    gain = np.where(np.isfinite(diff) & (diff > 0), diff, 0.0)[:, None]
+    loss = np.where(np.isfinite(diff) & (diff < 0), -diff, 0.0)[:, None]
+    avg_g = _rolling_mean(gain, 14)[:, 0]
+    avg_l = _rolling_mean(loss, 14)[:, 0]
+    valid = np.isfinite(avg_g) & np.isfinite(avg_l) & np.isfinite(c)
+    rs = np.where(valid & (avg_l > 1e-12), avg_g / np.maximum(avg_l, 1e-12), np.where(valid & (avg_g > 0), 100.0, 0.0))
+    rsi14 = np.where(valid, 100.0 - (100.0 / (1.0 + rs)), np.nan)
+    rsi_sc = np.clip((rsi14 - 40.0) / 40.0, 0.0, 1.0) * 100.0
+
+    num = np.zeros_like(c, dtype=np.float64)
+    den = np.zeros_like(c, dtype=np.float64)
+    for arr, w in ((trend_upper, 0.35), (sr_upper, 0.30), (ma20_ext, 0.20), (rsi_sc, 0.15)):
+        m = np.isfinite(arr)
+        num = np.where(m, num + arr * w, num)
+        den = np.where(m, den + w, den)
+    return np.where(den > 0.0, np.clip(num / np.maximum(den, 1e-9), 0.0, 100.0), 50.0)
+
+
+def classify_index_overheat_badge(score: float) -> Tuple[str, str]:
+    """Map 0~100 index overheat/oversold score to code and Korean badge."""
+    if score >= 85.0:
+        return "TOP_HEAT", "🔥꼭지과열"
+    if score >= 75.0:
+        return "OVERHEAT", "⚠️단기과열"
+    if score <= 10.0:
+        return "DEEP_BOTTOM", "💎극침체·대바닥감시"
+    if score <= 20.0:
+        return "OVERSOLD", "🧊침체·바닥접근"
+    return "NEUTRAL", "⚖️안정"
+
+
+def format_index_overheat_breadth_line(
+    market: str,
+    breadth_ma20_pct: Optional[float] = None,
+    path: Path = INDICES_JSON,
+    as_of_date: Optional[str] = None,
+) -> str:
+    """Build a single concise Telegram Card-1 alert line for index overheat/oversold (0~100) + breadth divergence."""
+    raw = load_indices_daily(path)
+    keys = ("KOSPI", "KOSDAQ") if market == "KR" else ("SP500", "NASDAQ")
+    labels = {"KOSPI": "코스피", "KOSDAQ": "코스닥", "SP500": "S&P500", "NASDAQ": "나스닥"}
+    from reversal_channel_test import compute_reversal_channel_state
+
+    parts: List[str] = []
+    oh_vals: List[float] = []
+    is_upper_or_bull = False
+
+    for k in keys:
+        info = raw.get(k)
+        if not info or not info.get("bars"):
+            continue
+        bars = info["bars"]
+        ds = sorted(d for d in bars.keys() if (as_of_date is None or d <= as_of_date))
+        if len(ds) < 25:
+            continue
+        cl = np.array([bars[d]["c"] for d in ds], dtype=float)
+        hi = np.array([bars[d]["h"] for d in ds], dtype=float)
+        lo = np.array([bars[d]["l"] for d in ds], dtype=float)
+        oh = float(compute_index_overheat_score(cl, hi, lo)[-1])
+        st = compute_reversal_channel_state(ds, cl, hi, lo)
+        eff_r = st["regimes"][-1]
+        p60 = float(st["pos60"][-1])
+        if eff_r == "BULL" or p60 >= 70.0 or oh >= 70.0:
+            is_upper_or_bull = True
+        _, badge = classify_index_overheat_badge(oh)
+        oh_vals.append(oh)
+        parts.append(f"{labels[k]} {oh:.0f}점({badge})")
+
+    if not parts and breadth_ma20_pct is None:
+        return ""
+
+    seg = " · ".join(parts)
+    if breadth_ma20_pct is not None and np.isfinite(float(breadth_ma20_pct)):
+        br = float(breadth_ma20_pct)
+        br_badge = "🟢확산양호" if br >= 60.0 else ("🟡보통" if br >= 35.0 else "🔴확산부진")
+        seg = f"{seg} | 20선위 종목 {br:.1f}%({br_badge})" if seg else f"20선위 종목 {br:.1f}%({br_badge})"
+
+    alerts: List[str] = []
+    if breadth_ma20_pct is not None and np.isfinite(float(breadth_ma20_pct)) and float(breadth_ma20_pct) < 25.0 and is_upper_or_bull:
+        alerts.append("🚨속빈강정 꼭지경고(종목확산 급감 · 추격금지/익절경계)")
+    if oh_vals and max(oh_vals) >= 85.0:
+        alerts.append("🔥지수 꼭지과열 경보(추격금지 · 분할익절 경계)")
+    elif oh_vals and min(oh_vals) <= 10.0:
+        alerts.append("💎지수 극침체 대바닥 감시(반전돌파 대기)")
+
+    suffix = f" → {' / '.join(alerts)}" if alerts else ""
+    return f"• 지수온도·확산: {seg}{suffix}"
+
+
 def format_index_channel_telegram_lines(market: str, path: Path = INDICES_JSON) -> List[str]:
     """Format concise Telegram lines showing 6-state Reversal-Aware Support/Resistance status for KR or US."""
     raw = load_indices_daily(path)
