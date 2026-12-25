@@ -152,3 +152,8 @@
 ### 2026-12-25 텔레그램 카드 1 지수 과열/침체(`0~100`) + 시장폭(`br20`) 꼭지·대바닥 경보 1줄 추가 완료
 - 변경 파일: `scripts/jev_swing/index_channel_gate.py`(`compute_index_overheat_score`, `classify_index_overheat_badge`, `format_index_overheat_breadth_line`), `scripts/jev_swing/telegram_cmd_bot.py`(카드 `1/3`·`1/4` 및 레거시 브리핑 `• 지수온도·확산` 1줄 연동), `scripts/jev_swing/test_swing_study.py`(테스트 #50 추가, **50/50 통과, `3.826s`**).
 - 검증: 2026 실제 변곡점 블라인드 재현 — `04-27`(코스닥 `1,229`) `92점 🔥지수 꼭지과열 경보`, `06-19`(코스피 `9,385` · `br20=19.7%`) `🚨속빈강정 꼭지경고`, `11-23`(양시장 대바닥) `1점 💎지수 극침체 대바닥 감시`, 현재(`12-23`) `코스피 40점 · 코스닥 47점 · 20선위 72.4%(🟢확산양호)`. 본진 매매 엔진·동결 챔피언·실주문 잠금 변경 없음(PAPER 전용).
+
+
+### 2026-12-25 W자 쌍바닥 턴 점수기 신설 및 텔레그램 카드 `핵심 TOP 3 + W바닥 TOP 3` 단순화 완료
+- 추가·변경 파일: `scripts/jev_swing/w_bottom_scanner.py`(신규 — 무누수 `0~100점` W자 쌍바닥 턴 스캐너 + 적자/과열 차단 + `/w` 명령), `scripts/jev_swing/telegram_cmd_bot.py`(카드 2 모델 통합 핵심 TOP 3 + `🔥2관왕` 교집합 승격 / 카드 3 W자 바닥턴 TOP 3 전용 분리 · 상세는 `/w`·`/surge`·`/next`·`/morning`), `scripts/jev_swing/refresh_daily_context.py`(일일 자동 갱신 연동), `scripts/jev_swing/test_swing_study.py`(테스트 #51 추가, **51/51 통과, `3.956s`**).
+- 4.5년 무누수 익일 시가 실증(`W>=75`): KR `4,915건` (`10d +1.03% / 20d +2.10% / 40d +3.56%`), US `1,511건` (`10d +0.87% 승률 54.2% / 20d +1.36% / 40d +2.11%`). 본진 매매 엔진·동결 챔피언·실주문 잠금 변경 없음(PAPER 전용).

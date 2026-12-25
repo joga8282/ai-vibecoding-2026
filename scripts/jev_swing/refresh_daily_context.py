@@ -366,8 +366,20 @@ def refresh_all_daily_context(
             bridge_res = refresh_us_to_kr_morning_bridge(incoming_dir=incoming_dir, with_live_news=True)
         except Exception as exc:
             bridge_res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        try:
+            from w_bottom_scanner import refresh_w_bottom_latest
+
+            w_res = refresh_w_bottom_latest(incoming_dir=incoming_dir)
+            w_summary = {
+                "ok": True,
+                "kr": len(((w_res.get("markets") or {}).get("KR") or {}).get("candidates") or []),
+                "us": len(((w_res.get("markets") or {}).get("US") or {}).get("candidates") or []),
+            }
+        except Exception as exc:
+            w_summary = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     else:
         bridge_res = None
+        w_summary = None
     return {
         "ok": True,
         "macro": m_res,
@@ -377,6 +389,7 @@ def refresh_all_daily_context(
         "surge_radar": s_res,
         "rotation_prelaunch": rot_res,
         "morning_bridge": bridge_res,
+        "w_bottom": w_summary,
     }
 
 

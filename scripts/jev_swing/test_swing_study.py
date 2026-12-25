@@ -2841,6 +2841,89 @@ class TestJevSwingStudy(unittest.TestCase):
             ln_bot_26 = format_index_overheat_breadth_line("KR", breadth_ma20_pct=18.0, as_of_date="2026-11-23")
             self.assertIn("💎지수 극침체 대바닥 감시", ln_bot_26)
 
+    def test_w_bottom_scanner_zero_lookahead_and_compact_card_dedup(self):
+        import json
+        import tempfile
+        import numpy as np
+        from telegram_cmd_bot import format_market_brief_blocks, handle_authorized_command
+        from w_bottom_scanner import evaluate_w_bottom_at
+
+        # 1) Construct clean W-shaped double-bottom pattern after -35% drop from peak
+        n = 150
+        c = np.full(n, 15000.0)
+        c[10:60] = np.linspace(15000.0, 9500.0, 50)    # drop to L1 ~ 9,500 at idx 59
+        c[60:80] = np.linspace(9500.0, 11400.0, 20)    # neckline bounce +20% to 11,400 at idx 79
+        c[80:102] = np.linspace(11400.0, 9900.0, 22)   # right bottom L2 ~ 9,900 (higher low +4.2%!)
+        c[102:112] = np.linspace(9900.0, 11250.0, 10)  # turning up right toward neckline!
+        c[112:] = np.linspace(11250.0, 18000.0, n - 112)
+        h = c * 1.01
+        l = c * 0.99
+        v = np.full(n, 100000.0)
+        v[105:112] = 180000.0
+
+        r_base = evaluate_w_bottom_at(c, h, l, v, t=111, profitable=True, improving=True, top_score=12.0)
+        self.assertIsNotNone(r_base)
+        self.assertGreaterEqual(r_base["w_score"], 80.0)
+        self.assertGreater(r_base["l2_vs_l1_pct"], 0.0)
+
+        # Strictly causal check: mutating bars after t=111 must NOT change score at t=111!
+        c_mut = c.copy()
+        c_mut[112:] = 100.0
+        r_mut = evaluate_w_bottom_at(c_mut, c_mut * 1.01, c_mut * 0.99, v, t=111, profitable=True, improving=True, top_score=12.0)
+        self.assertEqual(r_base, r_mut)
+
+        # Loss-makers and overheated stocks must be strictly rejected
+        self.assertIsNone(evaluate_w_bottom_at(c, h, l, v, t=111, profitable=False, improving=True, top_score=12.0))
+        self.assertIsNone(evaluate_w_bottom_at(c, h, l, v, t=111, profitable=True, improving=True, top_score=55.0))
+
+        # 2) Card 2 merges models, promotes 2-crown consensus, caps to TOP 3; /w command works
+        fake_state = {
+            "market_status": {
+                "KR": {
+                    "as_of_date": "2026-12-23", "regime_label": "횡보장", "size_pct": 50,
+                    "bench_close": 5223.4, "bench_vs_ma20_pct": 1.2, "breadth_ma20_pct": 72.4,
+                    "watch_near": [], "channel_watch": [],
+                }
+            },
+            "books": {
+                "KR_M2_챔피언_바닥V2_집중3슬롯": {
+                    "book_name": "KR_M2_챔피언_바닥V2_집중3슬롯", "market": "KR", "initial_cash": 30000000.0,
+                    "policy": {"max_positions": 3}, "positions": {}, "closed_trades": [], "pending_buys": [],
+                    "equity_history": [{"date": "2026-12-23", "equity": 30000000.0}],
+                }
+            },
+        }
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            ops_p = tdp / "ops.json"
+            ops_p.write_text(json.dumps({
+                "market_status": {"KR": {"top_picks": [
+                    {"symbol": "034020", "name": "두산에너빌리티", "last_close": 50400.0, "theme": "전력", "overheat_score": 45.0},
+                    {"symbol": "011210", "name": "현대위아", "last_close": 51300.0, "theme": "자동차", "overheat_score": 40.0},
+                    {"symbol": "005930", "name": "삼성전자", "last_close": 70000.0, "theme": "반도체", "overheat_score": 42.0},
+                    {"symbol": "000660", "name": "SK하이닉스", "last_close": 190000.0, "theme": "반도체", "overheat_score": 48.0},
+                ]}}
+            }), encoding="utf-8")
+            surge_p = tdp / "surge.json"
+            surge_p.write_text(json.dumps({
+                "markets": {"KR": {"candidates": [
+                    {"symbol": "034020", "name": "두산에너빌리티", "close": 50400.0, "sector": "전력", "profit_yoy_pct": 97.5, "top_score": 20.0, "bad_news_block": False},
+                    {"symbol": "090460", "name": "비에이치", "close": 16330.0, "sector": "IT", "profit_yoy_pct": 122.0, "top_score": 21.0, "bad_news_block": False},
+                ]}}
+            }), encoding="utf-8")
+            blks = format_market_brief_blocks(
+                fake_state, "KR", slot="kr_close",
+                macro_path=None, theme_json_path=tdp / "no.json",
+                ops_state_path=ops_p, surge_json_path=surge_p, w_json_path=tdp / "no_w.json", lab_dir=tdp / "no_lab",
+            )
+            self.assertIn("🔥2관왕", blks[1])
+            self.assertIn("두산에너빌리티", blks[1])
+            self.assertNotIn("4)", blks[1])  # Strictly capped at TOP 3!
+            self.assertIn("W자", blks[2])
+            rep_w = handle_authorized_command(12345, "private", "/w", allowed_chat_id=12345)
+            self.assertIsNotNone(rep_w)
+            self.assertIn("W자 쌍바닥 턴", rep_w)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1250,6 +1250,7 @@ def format_market_brief_blocks(
     theme_json_path: Optional[Path] = THEME_JSON,
     ops_state_path: Optional[Path] = OPS_STATE_JSON,
     surge_json_path: Optional[Path] = EARNINGS_TOP_JSON,
+    w_json_path: Optional[Path] = None,
     lab_dir: Optional[Path] = None,
     include_intraday_live: Optional[bool] = None,
     intraday_checker=None,
@@ -1351,49 +1352,119 @@ def format_market_brief_blocks(
     elif slot == "kr_closebet":
         b1.append("• 원칙: 시가갭 +4%↓ · 당일 +5%↓ 미상승 종목만 선취매")
 
-    # ---------- BLOCK 2: 매수 후보 & 최선호주 TOP 3 ----------
+    # ---------- BLOCK 2: 각 모델 통합 핵심 TOP 3 (중복 제거 · 교집합 우선) ----------
     b2: List[str] = [f"🎯 [2/{n_tot} 매수권 & 최선호 TOP 3 · {mkt_ko}]"]
-    if cands:
-        for idx_i, c in enumerate(cands[:max_p], start=1):
-            px_s = _fmt_price(float(c["last_close"]), market)
-            sl_s = _fmt_price(float(c["stop_price"]), market)
-            th = c.get("theme") or ""
-            th_s = f" · {th}" if th else ""
-            b2.append(f"{idx_i}) {_fmt_stock_label(c['name'], c['symbol'])} {px_s}{th_s} (비중 {c['slot_weight_pct']}% · 손절 {sl_s})")
-    else:
-        b2.append("• 즉시 매수권: 없음 (현금 대기)")
-
-    # Compact Top 3 watchlist (deduplicated across AI Ops top_picks -> channel_watch -> watch_near)
     ops_picks, _ = _load_ops_market_snapshot(market, ops_state_path=ops_state_path)
-    shown_syms = {c["symbol"] for c in cands[:max_p]}
-    top3_lines: List[str] = []
-    if ops_picks:
-        for p in ops_picks:
-            if p["symbol"] in shown_syms or len(top3_lines) >= 3:
-                continue
-            shown_syms.add(p["symbol"])
-            px_s = _fmt_price(float(p["last_close"]), market)
-            oh_s = f" · 과열 {p['overheat_score']:.0f}" if p.get("overheat_score") is not None else ""
-            top3_lines.append(f"{len(top3_lines)+1}) {_fmt_stock_label(p['name'], p['symbol'])} {px_s} — {p.get('theme','')} {oh_s}".strip())
-    for cw in ch_watch:
-        if cw["symbol"] in shown_syms or len(top3_lines) >= 3:
-            continue
-        shown_syms.add(cw["symbol"])
-        px_s = _fmt_price(float(cw["last_close"]), market)
-        lo_s = f"{cw['lower']:,.0f}" if market == "KR" else f"${cw['lower']:,.0f}"
-        up_s = f"{cw['upper']:,.0f}" if market == "KR" else f"${cw['upper']:,.0f}"
-        top3_lines.append(f"{len(top3_lines)+1}) {_fmt_stock_label(cw['name'], cw['symbol'])} {px_s} — 채널 {cw.get('zone','')} ({lo_s}↔{up_s})")
-    for w in watch:
-        if w["symbol"] in shown_syms or len(top3_lines) >= 3:
-            continue
-        shown_syms.add(w["symbol"])
-        px_s = _fmt_price(float(w["last_close"]), market)
-        fv = "⚠️적자" if w.get("fund_verdict") == "적자주의" else (w.get("fund_verdict") or "관찰")
-        top3_lines.append(f"{len(top3_lines)+1}) {_fmt_stock_label(w['name'], w['symbol'])} {px_s} — {fv} · 거래량 {w.get('vol_ratio', 1.0):.1f}x")
-    if top3_lines:
-        b2.extend(top3_lines)
 
-    # For 14:00 kr_closebet slot, attach concise live intraday gap/chase verdicts directly to Block 2
+    # Load supplementary model candidates safely (zero crash if JSON absent)
+    surge_cands_raw: List[dict] = []
+    if surge_json_path and surge_json_path.exists():
+        try:
+            _sd = json.loads(surge_json_path.read_text(encoding="utf-8"))
+            surge_cands_raw = [
+                x for x in ((_sd.get("markets") or {}).get(market) or {}).get("candidates") or []
+                if not x.get("bad_news_block")
+            ]
+        except Exception:
+            surge_cands_raw = []
+
+    w_map: Dict[str, dict] = {}
+    w_lines: List[str] = []
+    try:
+        from w_bottom_scanner import W_BOTTOM_JSON, format_w_bottom_telegram_lines, load_w_bottom_score_map
+
+        wp = w_json_path if w_json_path is not None else W_BOTTOM_JSON
+        w_map = load_w_bottom_score_map(market, json_path=wp)
+        w_lines = format_w_bottom_telegram_lines(market, top_n=3, json_path=wp)
+    except Exception:
+        w_map, w_lines = {}, []
+
+    # Merge & deduplicate across models -> rank by (is_live_buy, n_models_matched, priority_score)
+    pool: Dict[str, dict] = {}
+
+    def _upsert(sym: str, name: str, price: float, tag: str, base_pts: float, detail: str, is_buy: bool = False) -> None:
+        if not sym:
+            return
+        cur = pool.get(sym)
+        if cur is None:
+            pool[sym] = {
+                "symbol": sym,
+                "name": name or sym,
+                "price": float(price or 0.0),
+                "tags": [tag],
+                "pts": base_pts,
+                "details": [detail] if detail else [],
+                "is_buy": is_buy,
+            }
+        else:
+            if tag not in cur["tags"]:
+                cur["tags"].append(tag)
+                cur["pts"] += base_pts * 0.6 + 25.0  # Strong cross-model consensus bonus!
+            if detail and detail not in cur["details"]:
+                cur["details"].append(detail)
+            cur["is_buy"] = cur["is_buy"] or is_buy
+            if cur["price"] <= 0 and price > 0:
+                cur["price"] = float(price)
+
+    for idx_i, c in enumerate(cands[:max_p]):
+        sl_s = _fmt_price(float(c["stop_price"]), market)
+        th = c.get("theme") or ""
+        det = f"비중 {c['slot_weight_pct']}% · 손절 {sl_s}" + (f" · {th}" if th else "")
+        _upsert(c["symbol"], c["name"], float(c["last_close"]), "본진매수", 120.0 - idx_i * 5.0, det, is_buy=True)
+
+    for idx_i, p in enumerate(ops_picks[:5]):
+        oh_s = f"과열 {p['overheat_score']:.0f}점" if p.get("overheat_score") is not None else ""
+        th = p.get("theme") or ""
+        det = " · ".join(x for x in (th, oh_s) if x)
+        _upsert(p["symbol"], p["name"], float(p["last_close"]), "AI최선호", 78.0 - idx_i * 4.0, det)
+
+    for idx_i, sc in enumerate(surge_cands_raw[:5]):
+        py = sc.get("profit_yoy_pct")
+        earn_s = f"실적 {py:+.0f}%" if py is not None else "흑자개선"
+        ts = sc.get("top_score")
+        ts_s = f"꼭지 {ts:.0f}점" if ts is not None else ""
+        det = " · ".join(x for x in (sc.get("sector") or "", earn_s, ts_s) if x)
+        _upsert(str(sc.get("symbol") or ""), str(sc.get("name") or ""), float(sc.get("close") or 0.0), "급등초입", 74.0 - idx_i * 3.0, det)
+
+    # Keep standalone W-bottom stocks dedicated to Card 3 (avoid duplicate rows across Card 2 & Card 3);
+    # only fall back to W-bottom in Card 2 if primary models produced < 3 stocks.
+    if len(pool) < 3:
+        for cw in ch_watch[:3]:
+            lo_s = f"{cw['lower']:,.0f}" if market == "KR" else f"${cw['lower']:,.0f}"
+            up_s = f"{cw['upper']:,.0f}" if market == "KR" else f"${cw['upper']:,.0f}"
+            _upsert(cw["symbol"], cw["name"], float(cw["last_close"]), "채널관찰", 55.0, f"채널 {cw.get('zone','')} ({lo_s}↔{up_s})")
+    if len(pool) < 3:
+        for w in watch[:3]:
+            fv = "⚠️적자" if w.get("fund_verdict") == "적자주의" else (w.get("fund_verdict") or "관찰")
+            _upsert(w["symbol"], w["name"], float(w["last_close"]), "관찰", 50.0, f"{fv} · 거래량 {w.get('vol_ratio', 1.0):.1f}x")
+    if len(pool) < 3:
+        for sym_w, wc in list(w_map.items())[:3]:
+            if len(pool) >= 3:
+                break
+            det = f"W바닥 {wc['w_score']:.0f}점({wc['stage']})"
+            _upsert(sym_w, str(wc.get("name") or sym_w), float(wc.get("close") or 0.0), "W바닥턴", 48.0, det)
+
+    # Enrich any pooled item with W-bottom score if matched
+    for sym_k, item in pool.items():
+        if sym_k in w_map and "W바닥턴" not in item["tags"]:
+            wc = w_map[sym_k]
+            item["tags"].append("W바닥턴")
+            item["pts"] += 20.0
+            item["details"].append(f"W바닥 {wc['w_score']:.0f}점")
+
+    ranked_core = sorted(pool.values(), key=lambda x: (-int(x["is_buy"]), -len(x["tags"]), -x["pts"], x["symbol"]))[:3]
+
+    if not cands:
+        b2.append("• 본진 즉시 매수권: 없음 (아래 모델 통합 핵심 TOP 3 관찰)")
+    for idx_i, item in enumerate(ranked_core, start=1):
+        px_s = _fmt_price(item["price"], market)
+        n_t = len(item["tags"])
+        tag_str = (f"🔥{n_t}관왕: " if n_t >= 2 else "") + "+".join(item["tags"][:3])
+        b2.append(f"{idx_i}) {_fmt_stock_label(item['name'], item['symbol'])} {px_s} [{tag_str}]")
+        if item["details"]:
+            b2.append(f"   └ {' | '.join(item['details'][:2])}")
+
+    # For 14:30 kr_closebet slot, attach concise live intraday gap/chase verdicts for core TOP 3 only
     do_live = (
         include_intraday_live
         if include_intraday_live is not None
@@ -1403,19 +1474,10 @@ def format_market_brief_blocks(
         live_lines = _format_intraday_closebet_section(
             market=market, cands=cands, watch=watch, ops_picks=ops_picks, intraday_checker=intraday_checker
         )
-        b2.extend([ln for ln in live_lines if ln.strip()][:5])
+        b2.extend([ln for ln in live_lines if ln.strip()][:4])
 
-    # ---------- BLOCK 3: 급등초입 · 순환매 후발주 · 내일 발사직전 유망주 ----------
-    b3: List[str] = [f"🚀 [3/{n_tot} 급등초입·순환매·내일유망주 · {mkt_ko}]"]
-    if slot == "kr_pre" and market == "KR":
-        try:
-            from us_to_kr_morning_bridge import format_morning_bridge_lines
-
-            mb_lines = format_morning_bridge_lines(compact=False)
-            if mb_lines:
-                b3.extend(mb_lines)
-        except Exception:
-            pass
+    # ---------- BLOCK 3: W자 바닥턴 핵심 TOP 3 (단순화 · 상세는 명령어로 분리) ----------
+    b3: List[str] = [f"📐 [3/{n_tot} 급등초입·순환매·내일유망주 · W자 바닥턴 TOP 3 ({mkt_ko})]"]
     _, theme_lines = load_market_theme_lines(market, theme_json_path=theme_json_path, top_n=3)
     if theme_lines:
         short_th = []
@@ -1424,23 +1486,23 @@ def format_market_brief_blocks(
             short_th.append("①②③"[idx_t - 1] + " " + clean_t)
         b3.append("• 주도테마: " + " | ".join(short_th))
 
-    _, surge_lines = load_surge_radar_lines(market, surge_json_path=surge_json_path, top_n=2)
-    if surge_lines:
-        cand_rows = [ln for ln in surge_lines if not ln.startswith("ℹ️") and not ln.startswith("  [주요 급등주") and not ln.startswith("  - ")]
-        b3.extend(cand_rows[:6])
+    if w_lines:
+        b3.append("• 📐 W자 쌍바닥 턴 핵심 TOP 3 (흑자·비과열):")
+        b3.extend(w_lines)
+    else:
+        b3.append("• 📐 W자 바닥턴 (65점↑): 해당 종목 없음")
 
-    if slot != "kr_pre":
+    if slot == "kr_pre" and market == "KR":
         try:
-            from rotation_prelaunch import format_rotation_prelaunch_lines
+            from us_to_kr_morning_bridge import format_morning_bridge_lines
 
-            rot_lines = format_rotation_prelaunch_lines(market, top_rot=2, top_pre=2)
-            if rot_lines:
-                b3.extend(rot_lines)
+            mb_lines = format_morning_bridge_lines(compact=True)
+            if mb_lines:
+                b3.extend(mb_lines[:3])
         except Exception:
             pass
 
-    if len(b3) <= 2:
-        b3.append("• 흑자·실적개선 급등초입/순환매 후보 없음 (상세 /surge · /next)")
+    b3.append("💡 전체 펼쳐보기: /w (W바닥) · /surge (급등초입) · /next (순환매) · /morning (아침브릿지)")
 
     blocks = ["\n".join(b1), "\n".join(b2), "\n".join(b3)]
 
@@ -1556,6 +1618,10 @@ def handle_authorized_command(
         return format_data_lab_telegram_summary(compact=False)
     if cmd == "/surge":
         return format_surge_reply()
+    if cmd in ("/w", "/bottom"):
+        from w_bottom_scanner import format_w_bottom_reply
+
+        return format_w_bottom_reply()
     if cmd in ("/morning", "/bridge"):
         from us_to_kr_morning_bridge import format_morning_bridge_reply
 
