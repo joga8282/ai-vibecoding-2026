@@ -157,3 +157,8 @@
 ### 2026-12-25 W자 쌍바닥 턴 점수기 신설 및 텔레그램 카드 `핵심 TOP 3 + W바닥 TOP 3` 단순화 완료
 - 추가·변경 파일: `scripts/jev_swing/w_bottom_scanner.py`(신규 — 무누수 `0~100점` W자 쌍바닥 턴 스캐너 + 적자/과열 차단 + `/w` 명령), `scripts/jev_swing/telegram_cmd_bot.py`(카드 2 모델 통합 핵심 TOP 3 + `🔥2관왕` 교집합 승격 / 카드 3 W자 바닥턴 TOP 3 전용 분리 · 상세는 `/w`·`/surge`·`/next`·`/morning`), `scripts/jev_swing/refresh_daily_context.py`(일일 자동 갱신 연동), `scripts/jev_swing/test_swing_study.py`(테스트 #51 추가, **51/51 통과, `3.956s`**).
 - 4.5년 무누수 익일 시가 실증(`W>=75`): KR `4,915건` (`10d +1.03% / 20d +2.10% / 40d +3.56%`), US `1,511건` (`10d +0.87% 승률 54.2% / 20d +1.36% / 40d +2.11%`). 본진 매매 엔진·동결 챔피언·실주문 잠금 변경 없음(PAPER 전용).
+
+
+### 2026-12-26 텔레그램「🚀 급등초입 · 수급 TOP 3」독립 카드 분리 (카드별 3종목씩 4~5장 체계) 완료
+- 변경 파일: `scripts/jev_swing/telegram_cmd_bot.py`, `scripts/jev_swing/test_swing_study.py` (**51/51 통과, `3.917s`**).
+- 카드 구성: 카드 1(오늘 결론·지수·온도·위기) / 카드 2(`🎯 매수권 & 최선호 TOP 3`) / 카드 3(`🚀 급등초입 · 수급 TOP 3` — 3일 수급배수·자금열기·실적·꼭지·속보호재) / 카드 4(`📐 W자 쌍바닥 턴 TOP 3`) / 카드 5(마감 전용 모의투자 보고). PAPER 전용 유지.

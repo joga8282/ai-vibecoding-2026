@@ -1267,7 +1267,7 @@ def format_market_brief_blocks(
     flag = "🇰🇷" if market == "KR" else "🇺🇸"
     mkt_ko = "한국장" if market == "KR" else "미국장"
     is_close_slot = slot in ("kr_close", "us_morning")
-    n_tot = 4 if is_close_slot else 3
+    n_tot = 5 if is_close_slot else 4
     slot_tag = {
         "kr_pre": "08:30 장전",
         "kr_closebet": "14:30 종가배팅·순환매",
@@ -1476,8 +1476,14 @@ def format_market_brief_blocks(
         )
         b2.extend([ln for ln in live_lines if ln.strip()][:4])
 
-    # ---------- BLOCK 3: W자 바닥턴 핵심 TOP 3 (단순화 · 상세는 명령어로 분리) ----------
-    b3: List[str] = [f"📐 [3/{n_tot} 급등초입·순환매·내일유망주 · W자 바닥턴 TOP 3 ({mkt_ko})]"]
+    # ---------- BLOCK 3: 급등초입 · 수급 TOP 3 (독립 카드) ----------
+    eng_ko_map = {
+        "E1": "압축돌파초입",
+        "E2": "스프링복귀",
+        "E3": "대장선점",
+        "E4": "대하락바닥반전",
+    }
+    b3: List[str] = [f"🚀 [3/{n_tot} 급등초입 · 수급 TOP 3 · {mkt_ko}]"]
     _, theme_lines = load_market_theme_lines(market, theme_json_path=theme_json_path, top_n=3)
     if theme_lines:
         short_th = []
@@ -1486,11 +1492,37 @@ def format_market_brief_blocks(
             short_th.append("①②③"[idx_t - 1] + " " + clean_t)
         b3.append("• 주도테마: " + " | ".join(short_th))
 
-    if w_lines:
-        b3.append("• 📐 W자 쌍바닥 턴 핵심 TOP 3 (흑자·비과열):")
-        b3.extend(w_lines)
+    if surge_cands_raw:
+        # Sort by radar_score / flow strength (vol_ratio_3d + eff_sector_score) to highlight supply-demand leaders
+        surge_top3 = sorted(
+            surge_cands_raw,
+            key=lambda x: (
+                -float(x.get("radar_score") or 0.0),
+                -float(x.get("vol_ratio_3d") or 1.0),
+                -float(x.get("eff_sector_score") or 0.0),
+            ),
+        )[:3]
+        for idx_s, sc in enumerate(surge_top3, start=1):
+            sym_s = str(sc.get("symbol") or "")
+            nm_s = str(sc.get("name") or sym_s)
+            px_s = _fmt_price(float(sc.get("close") or 0.0), market)
+            eng_raw = str(sc.get("engines") or "")
+            eng_lbl = "+".join(eng_ko_map.get(e.strip(), e.strip()) for e in eng_raw.split("+") if e.strip()) or "급등초입"
+            vr = float(sc.get("vol_ratio_3d") or 0.0)
+            flow_tag = f" · 수급 {vr:.1f}x" if vr > 0 else ""
+            sec_s = str(sc.get("sector") or "")
+            sec_sc = float(sc.get("eff_sector_score") or sc.get("sector_score") or 0.0)
+            sec_txt = f"{sec_s}(자금 {sec_sc:.0f}점)" if sec_s else f"자금 {sec_sc:.0f}점"
+            py = sc.get("profit_yoy_pct")
+            earn_txt = f"실적 {float(py):+.0f}%" if py is not None else "흑자개선"
+            ts = float(sc.get("top_score") or 0.0)
+            n_sc = int(sc.get("news_score") or 0)
+            n_lbl = str(sc.get("news_label") or "")
+            news_txt = f" · 📰{n_lbl}({n_sc:+d})" if n_sc != 0 and n_lbl else (f" · 📰호재({n_sc:+d})" if n_sc > 0 else "")
+            b3.append(f"{idx_s}) {_fmt_stock_label(nm_s, sym_s)} {px_s} [{eng_lbl}{flow_tag}]")
+            b3.append(f"   └ {sec_txt} · {earn_txt} · 꼭지 {ts:.0f}점{news_txt}")
     else:
-        b3.append("• 📐 W자 바닥턴 (65점↑): 해당 종목 없음")
+        b3.append("• 흑자·실적개선 급등초입·수급 후보 없음 (상세 /surge)")
 
     if slot == "kr_pre" and market == "KR":
         try:
@@ -1498,21 +1530,27 @@ def format_market_brief_blocks(
 
             mb_lines = format_morning_bridge_lines(compact=True)
             if mb_lines:
-                b3.extend(mb_lines[:3])
+                b3.extend(mb_lines[:2])
         except Exception:
             pass
 
-    b3.append("💡 전체 펼쳐보기: /w (W바닥) · /surge (급등초입) · /next (순환매) · /morning (아침브릿지)")
+    # ---------- BLOCK 4: W자 쌍바닥 턴 TOP 3 (독립 카드) ----------
+    b4: List[str] = [f"📐 [4/{n_tot} W자 쌍바닥 턴 TOP 3 · {mkt_ko}]"]
+    if w_lines:
+        b4.extend(w_lines)
+    else:
+        b4.append("• 조건 충족 W자 바닥턴 종목 없음 (65점 이상)")
+    b4.append("💡 전체 펼쳐보기: /surge (급등초입) · /w (W바닥) · /next (순환매) · /morning (아침브릿지)")
 
-    blocks = ["\n".join(b1), "\n".join(b2), "\n".join(b3)]
+    blocks = ["\n".join(b1), "\n".join(b2), "\n".join(b3), "\n".join(b4)]
 
-    # ---------- BLOCK 4 (POST-CLOSE ONLY: kr_close 16:00 & us_morning 07:30): 모의투자 마감 보고 ----------
+    # ---------- BLOCK 5 (POST-CLOSE ONLY: kr_close 16:00 & us_morning 07:30): 모의투자 마감 보고 ----------
     if is_close_slot:
         blocks.append(
             format_paper_close_report_card(
                 state=state,
                 market=market,
-                block_label=f"4/{n_tot}",
+                block_label=f"5/{n_tot}",
                 ops_state_path=ops_state_path,
                 lab_dir=lab_dir,
             )

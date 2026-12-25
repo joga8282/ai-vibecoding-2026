@@ -2281,20 +2281,21 @@ class TestJevSwingStudy(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p_st = Path(td) / "state.json"
             p_st.write_text(json.dumps(fake_state), encoding="utf-8")
-            # Pre-market slot -> 3 cards
-            b_pre = format_market_brief_blocks(fake_state, "KR", slot="kr_pre", macro_path=None, theme_json_path=Path(td) / "no.json", ops_state_path=Path(td) / "no.json", surge_json_path=Path(td) / "no.json", lab_dir=Path(td) / "no_lab")
-            self.assertEqual(len(b_pre), 3)
-            self.assertIn("[1/3 오늘 결론", b_pre[0])
-            self.assertIn("[2/3 매수권 & 최선호 TOP 3", b_pre[1])
-            self.assertIn("[3/3 급등초입·순환매·내일유망주", b_pre[2])
+            # Pre-market slot -> 4 cards (Conclusion + Core TOP 3 + Surge/Flow TOP 3 + W-Bottom TOP 3)
+            b_pre = format_market_brief_blocks(fake_state, "KR", slot="kr_pre", macro_path=None, theme_json_path=Path(td) / "no.json", ops_state_path=Path(td) / "no.json", surge_json_path=Path(td) / "no.json", w_json_path=Path(td) / "no_w.json", lab_dir=Path(td) / "no_lab")
+            self.assertEqual(len(b_pre), 4)
+            self.assertIn("[1/4 오늘 결론", b_pre[0])
+            self.assertIn("[2/4 매수권 & 최선호 TOP 3", b_pre[1])
+            self.assertIn("[3/4 급등초입 · 수급 TOP 3", b_pre[2])
+            self.assertIn("[4/4 W자 쌍바닥 턴 TOP 3", b_pre[3])
 
-            # Post-close slots (kr_close & us_morning) -> 4 cards including daily PAPER result report!
-            b_kr = format_market_brief_blocks(fake_state, "KR", slot="kr_close", macro_path=None, theme_json_path=Path(td) / "no.json", ops_state_path=Path(td) / "no.json", surge_json_path=Path(td) / "no.json", lab_dir=Path(td) / "no_lab")
-            b_us = format_market_brief_blocks(fake_state, "US", slot="us_morning", macro_path=None, theme_json_path=Path(td) / "no.json", ops_state_path=Path(td) / "no.json", surge_json_path=Path(td) / "no.json", lab_dir=Path(td) / "no_lab")
-            self.assertEqual(len(b_kr), 4)
-            self.assertEqual(len(b_us), 4)
-            self.assertIn("[4/4 모의투자 마감 보고 · 한국장]", b_kr[3])
-            self.assertIn("[4/4 모의투자 마감 보고 · 미국장]", b_us[3])
+            # Post-close slots (kr_close & us_morning) -> 5 cards including daily PAPER result report!
+            b_kr = format_market_brief_blocks(fake_state, "KR", slot="kr_close", macro_path=None, theme_json_path=Path(td) / "no.json", ops_state_path=Path(td) / "no.json", surge_json_path=Path(td) / "no.json", w_json_path=Path(td) / "no_w.json", lab_dir=Path(td) / "no_lab")
+            b_us = format_market_brief_blocks(fake_state, "US", slot="us_morning", macro_path=None, theme_json_path=Path(td) / "no.json", ops_state_path=Path(td) / "no.json", surge_json_path=Path(td) / "no.json", w_json_path=Path(td) / "no_w.json", lab_dir=Path(td) / "no_lab")
+            self.assertEqual(len(b_kr), 5)
+            self.assertEqual(len(b_us), 5)
+            self.assertIn("[5/5 모의투자 마감 보고 · 한국장]", b_kr[4])
+            self.assertIn("[5/5 모의투자 마감 보고 · 미국장]", b_us[4])
 
             rep = handle_authorized_command(12345, "private", "/paper", allowed_chat_id=12345, paper_state_path=p_st)
             self.assertIsNotNone(rep)
@@ -2919,7 +2920,9 @@ class TestJevSwingStudy(unittest.TestCase):
             self.assertIn("🔥2관왕", blks[1])
             self.assertIn("두산에너빌리티", blks[1])
             self.assertNotIn("4)", blks[1])  # Strictly capped at TOP 3!
-            self.assertIn("W자", blks[2])
+            self.assertIn("[3/5 급등초입 · 수급 TOP 3", blks[2])
+            self.assertIn("두산에너빌리티", blks[2])
+            self.assertIn("[4/5 W자 쌍바닥 턴 TOP 3", blks[3])
             rep_w = handle_authorized_command(12345, "private", "/w", allowed_chat_id=12345)
             self.assertIsNotNone(rep_w)
             self.assertIn("W자 쌍바닥 턴", rep_w)
