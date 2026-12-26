@@ -1337,23 +1337,55 @@ def format_market_brief_blocks(
         else:
             macro_disp = macro_head
         b1.append(f"• 거시위험: {macro_disp}")
+    cr_score_val: Optional[int] = None
     try:
-        from macro_crisis_radar import format_crisis_radar_line
+        from macro_crisis_radar import CRISIS_CACHE_JSON, format_crisis_radar_line
 
         cr_line = format_crisis_radar_line()
         if cr_line:
             b1.append(cr_line)
+        if CRISIS_CACHE_JSON.exists():
+            _cr_doc = json.loads(CRISIS_CACHE_JSON.read_text(encoding="utf-8"))
+            if _cr_doc.get("online"):
+                cr_score_val = int(_cr_doc.get("crisis_score") or 0)
     except Exception:
         pass
     n_pos_open = len(b.get("positions") or {})
     b1.append(f"• 매수권: {len(cands)}건 | 본진 보유: {n_pos_open}종목")
+    try:
+        from index_channel_gate import build_market_strategy_comment
+
+        mc_val = None
+        if macro_head:
+            _m_num = re.search(r"([0-9]+(?:\.[0-9]+)?)/100", macro_head)
+            if _m_num:
+                mc_val = float(_m_num.group(1))
+        cmt_line = build_market_strategy_comment(
+            market,
+            breadth_ma20_pct=ms.get("breadth_ma20_pct"),
+            macro_risk_score=mc_val,
+            crisis_score=cr_score_val,
+            n_live_buys=len(cands),
+        )
+        if cmt_line:
+            b1.append(cmt_line)
+    except Exception:
+        pass
     if slot == "kr_pre":
         b1.append("• 원칙: 시가갭 +4%↑ 추격 금지 · 14:30 종가배팅·순환매 대기")
     elif slot == "kr_closebet":
         b1.append("• 원칙: 시가갭 +4%↓ · 당일 +5%↓ 미상승 종목만 선취매")
 
-    # ---------- BLOCK 2: 각 모델 통합 핵심 TOP 3 (중복 제거 · 교집합 우선) ----------
-    b2: List[str] = [f"🎯 [2/{n_tot} 매수권 & 최선호 TOP 3 · {mkt_ko}]"]
+    # ---------- BLOCK 2: 수익률 최강모델 추천 TOP 3 (중복 제거 · 교집합 우선) ----------
+    best_model_banner = (
+        "🏆 최강모델: 한국 #1 M1+K5_OR (4.5y 불리 +323.8% · 기본 +476.6% · MDD -14.9%)"
+        if market == "KR"
+        else "🏆 최강모델: 미국 #1 E1 SPY파킹+S1 (4.5y 불리 +224.1% · MDD -19.7%)"
+    )
+    b2: List[str] = [
+        f"🎯 [2/{n_tot} 매수권 & 최선호 TOP 3 · {mkt_ko}]",
+        f"• {best_model_banner}",
+    ]
     ops_picks, _ = _load_ops_market_snapshot(market, ops_state_path=ops_state_path)
 
     # Load supplementary model candidates safely (zero crash if JSON absent)
@@ -1416,7 +1448,8 @@ def format_market_brief_blocks(
         oh_s = f"과열 {p['overheat_score']:.0f}점" if p.get("overheat_score") is not None else ""
         th = p.get("theme") or ""
         det = " · ".join(x for x in (th, oh_s) if x)
-        _upsert(p["symbol"], p["name"], float(p["last_close"]), "AI최선호", 78.0 - idx_i * 4.0, det)
+        best_tag = "M1+K5_OR최선호" if market == "KR" else "E1최선호"
+        _upsert(p["symbol"], p["name"], float(p["last_close"]), best_tag, 84.0 - idx_i * 4.0, det)
 
     for idx_i, sc in enumerate(surge_cands_raw[:5]):
         py = sc.get("profit_yoy_pct")

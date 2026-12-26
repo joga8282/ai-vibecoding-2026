@@ -162,3 +162,7 @@
 ### 2026-12-26 텔레그램「🚀 급등초입 · 수급 TOP 3」독립 카드 분리 (카드별 3종목씩 4~5장 체계) 완료
 - 변경 파일: `scripts/jev_swing/telegram_cmd_bot.py`, `scripts/jev_swing/test_swing_study.py` (**51/51 통과, `3.917s`**).
 - 카드 구성: 카드 1(오늘 결론·지수·온도·위기) / 카드 2(`🎯 매수권 & 최선호 TOP 3`) / 카드 3(`🚀 급등초입 · 수급 TOP 3` — 3일 수급배수·자금열기·실적·꼭지·속보호재) / 카드 4(`📐 W자 쌍바닥 턴 TOP 3`) / 카드 5(마감 전용 모의투자 보고). PAPER 전용 유지.
+
+
+### 2026-12-26 `Data-Lab` 14계좌(`LAB_KR_M1_K5_OR` 추가) + 카드 1 시장 코멘트 + 카드 2 수익률 최강모델 TOP 3 업그레이드 완료
+- 변경 파일: `scripts/jev_swing/data_lab.py`(`LAB_KR_M1_K5_OR` 14번째 계좌 추가), `scripts/jev_swing/index_channel_gate.py`(`build_market_strategy_comment()` 신설), `scripts/jev_swing/telegram_cmd_bot.py`(카드 1 `💬 시장 코멘트` + 카드 2 `🏆 최강모델` 배지 & `[M1+K5_OR최선호]`/`[E1최선호]` TOP 3), `scripts/jev_swing/test_swing_study.py`(테스트 #52 추가, **52/52 통과, `5.807s`**). PAPER 전용 유지.

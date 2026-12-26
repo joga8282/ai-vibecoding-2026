@@ -483,6 +483,111 @@ def format_index_overheat_breadth_line(
     return f"• 지수온도·확산: {seg}{suffix}"
 
 
+def build_market_strategy_comment(
+    market: str,
+    breadth_ma20_pct: Optional[float] = None,
+    macro_risk_score: Optional[float] = None,
+    crisis_score: Optional[int] = None,
+    n_live_buys: int = 0,
+    path: Path = INDICES_JSON,
+    as_of_date: Optional[str] = None,
+) -> str:
+    """Generate a concise 1~2 sentence trader-style market outlook & action comment from causal index/breadth/risk state."""
+    raw = load_indices_daily(path)
+    keys = ("KOSPI", "KOSDAQ") if market == "KR" else ("SP500", "NASDAQ")
+    best_model = "한국 #1 M1+K5_OR" if market == "KR" else "미국 #1 E1(SPY파킹+S1)"
+    from reversal_channel_test import compute_reversal_channel_state
+
+    oh_vals: List[float] = []
+    states: List[str] = []
+    regimes: List[str] = []
+    is_upper_or_bull = False
+
+    for k in keys:
+        info = raw.get(k)
+        if not info or not info.get("bars"):
+            continue
+        bars = info["bars"]
+        ds = sorted(d for d in bars.keys() if (as_of_date is None or d <= as_of_date))
+        if len(ds) < 25:
+            continue
+        cl = np.array([bars[d]["c"] for d in ds], dtype=float)
+        hi = np.array([bars[d]["h"] for d in ds], dtype=float)
+        lo = np.array([bars[d]["l"] for d in ds], dtype=float)
+        oh = float(compute_index_overheat_score(cl, hi, lo)[-1])
+        st = compute_reversal_channel_state(ds, cl, hi, lo)
+        oh_vals.append(oh)
+        states.append(st["states"][-1])
+        regimes.append(st["regimes"][-1])
+        if st["regimes"][-1] == "BULL" or float(st["pos60"][-1]) >= 70.0 or oh >= 70.0:
+            is_upper_or_bull = True
+
+    max_oh = max(oh_vals) if oh_vals else 50.0
+    min_oh = min(oh_vals) if oh_vals else 50.0
+    oh_rng = f"{min_oh:.0f}~{max_oh:.0f}점" if len(oh_vals) >= 2 else f"{max_oh:.0f}점"
+    br = float(breadth_ma20_pct) if (breadth_ma20_pct is not None and np.isfinite(float(breadth_ma20_pct))) else None
+    br_s = f"{br:.0f}%" if br is not None else "—"
+    cr = int(crisis_score) if crisis_score is not None else 0
+    mc = float(macro_risk_score) if (macro_risk_score is not None and np.isfinite(float(macro_risk_score))) else 30.0
+
+    # Priority-ordered market diagnosis comment
+    if cr >= 75:
+        body = (
+            f"글로벌 위기 레이더 긴급경보({cr}점) 구간입니다. "
+            f"신규 진입을 멈추고 현금 방어 및 보유 종목 손절선 점검을 최우선하세요."
+        )
+    elif br is not None and br < 25.0 and is_upper_or_bull:
+        body = (
+            f"지수는 강하지만 20일선 위 종목이 {br_s}에 불과한 '속 빈 강정' 꼭지 구간입니다. "
+            f"추격 매수를 멈추고 분할 익절·현금 비중 확대를 권고합니다."
+        )
+    elif max_oh >= 85.0:
+        body = (
+            f"지수가 단기 과열 극단권({oh_rng})에 도달했습니다. "
+            f"신규 추격은 자제하고 보유 종목은 트레일링 익절로 수익을 지키는 구간입니다."
+        )
+    elif min_oh <= 10.0:
+        body = (
+            f"지수가 극침체 대바닥권({oh_rng})입니다. "
+            f"떨어지는 칼날 선취매는 피하되 3~5거래일 내 상승반전돌파·W자 턴 시그널을 최우선 감시하세요."
+        )
+    elif any((r == "BEAR" and s in ("DOWN_REVERSAL", "TRAPPED_RESISTANCE")) for r, s in zip(regimes, states)) or mc >= 65.0:
+        body = (
+            f"하락 이탈·고위험 방어 구간(거시 {mc:.0f}점)입니다. "
+            f"{best_model} 원칙대로 현금 방어를 유지하며 20일선 회복·반전 신호까지 관망하세요."
+        )
+    elif "RECOVERY_PULLBACK" in states:
+        br_note = f"종목 확산({br_s})이 건강하고 " if (br is not None and br >= 60.0) else f"종목 확산({br_s})을 체크하며 "
+        body = (
+            f"바닥 돌파 후 20일선 위 숨고르기 구간입니다. {br_note}지수 과열({oh_rng})도 낮아 "
+            f"지수 추격보다 {best_model}·급등초입·W바닥 주도주 눌림 분할 접근이 유리합니다."
+        )
+    elif "UP_REVERSAL" in states or ("BULL" in regimes):
+        if market == "US":
+            body = (
+                f"주요 지수가 추세 상단을 돌파한 강세 구간(과열 {oh_rng})입니다. "
+                f"유휴현금은 SPY 파킹(E1)으로 지수 수익을 챙기면서 64% 승률 저격 신호만 선별 진입하세요."
+            )
+        else:
+            body = (
+                f"주요 지수가 추세 상단을 돌파한 강세 구간(과열 {oh_rng} · 확산 {br_s})입니다. "
+                f"{best_model} 기준 과열 75점 미만 주도주 중심 추세 추종이 유효합니다."
+            )
+    else:
+        body = (
+            f"횡보·탐색 구간(지수온도 {oh_rng} · 확산 {br_s})입니다. "
+            f"추격 매수보다 지지선·W자 바닥턴 확인 후 {best_model} 신호에 맞춰 분할 대응하세요."
+        )
+
+    extras: List[str] = []
+    if 50 <= cr < 75:
+        extras.append(f"위기경계 {cr}점·비중 축소 유의")
+    if n_live_buys > 0:
+        extras.append(f"오늘 즉시 매수권 {n_live_buys}건 포착")
+    tail = f" ({' · '.join(extras)})" if extras else ""
+    return f"• 💬 시장 코멘트: {body}{tail}"
+
+
 def format_index_channel_telegram_lines(market: str, path: Path = INDICES_JSON) -> List[str]:
     """Format concise Telegram lines showing 6-state Reversal-Aware Support/Resistance status for KR or US."""
     raw = load_indices_daily(path)

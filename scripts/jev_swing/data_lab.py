@@ -267,6 +267,23 @@ LAB_SPECS: Dict[str, dict] = {
         "max_close_chase_pct": 0.05,
         "strategy": "short_swing",
     },
+    "LAB_KR_M1_K5_OR": {
+        "market": "KR",
+        "label": "한국 #1 위험관리 M1+K5_OR (대형158·흑자·과열<75·거시75·v2방어 · 4.5y +323.8%)",
+        "initial_cash": 30_000_000.0,
+        "policy": {
+            "stop_loss_pct": 0.07,
+            "trailing_stop_pct": 0.11,
+            "trailing_activate_pct": 0.08,
+            "exit_below_ma20_after_days": 15,
+            "max_hold_days": 60,
+            "max_positions": 3,
+        },
+        "overheat_block": 75.0,
+        "max_open_gap_pct": 0.04,
+        "max_close_chase_pct": 0.05,
+        "strategy": "kr_m1_k5_or",
+    },
     "LAB_US_E1_SPY_PARK": {
         "market": "US",
         "label": "미국 균형 #1 E1 (유휴현금 SPY파킹 + S1 와이드저격 · SL8%/Tr15%/90일)",
@@ -654,6 +671,7 @@ def generate_day_lab_signals_and_ledger(
             "LAB_KR_ALL543_MOM",
             "LAB_KR_PULLBACK_DIP",
             "LAB_KR_SHORT_SWING",
+            "LAB_KR_M1_K5_OR",
         )
         if market == "KR"
         else (
@@ -666,6 +684,7 @@ def generate_day_lab_signals_and_ledger(
             "LAB_US_E1_SPY_PARK",
         )
     )
+    sz_kr_m1 = 0.0 if macro_v >= 75.0 else (min(sz_v2, 0.50) if macro_v >= 55.0 else sz_v2)
     sz_e1 = 0.0 if (dn_rev or macro_block) else (max(sz_v2, 0.75) if up_rev else sz_v2)
     book_sizes = {
         book_names[0]: sz_wide,
@@ -675,7 +694,9 @@ def generate_day_lab_signals_and_ledger(
         book_names[4]: sz_wide,
         book_names[5]: sz_fast,
     }
-    if market == "US":
+    if market == "KR":
+        book_sizes["LAB_KR_M1_K5_OR"] = sz_kr_m1
+    else:
         book_sizes["LAB_US_E1_SPY_PARK"] = sz_e1
     book_cands: Dict[str, List[dict]] = {bn: [] for bn in book_names}
 
@@ -844,7 +865,13 @@ def generate_day_lab_signals_and_ledger(
                     sc = 0.45 * float(ens_r[j]) + 0.35 * rs_v + 0.20 * min(1.0, vr_v / 2.5)
                     _push(5, sc, f"단기6일고속회전 · 거래량 {vr_v:.1f}x · 과열 {oh_v:.0f}")
 
-            # 6 (US ONLY): E1_SPY_PARK (64% Sniper S1 + Idle-Cash SPY Parking, 4.5y +224.1%)
+            # 6 (KR): M1+K5_OR (KR #1 Risk-Managed Close-Bet, 4.5y Adv +323.8%, MDD -14.9%)
+            if market == "KR" and wide_hit and sz_kr_m1 > 0.0:
+                if oh_v < float(LAB_SPECS["LAB_KR_M1_K5_OR"]["overheat_block"]) and (ai_p_pct > 0.0 or float(ens_r[j]) >= 0.55):
+                    sc_m1 = 0.55 * float(ens_r[j]) + 0.45 * rs_v
+                    _push(6, sc_m1, f"한국#1 M1+K5_OR(위험관리) · AI상위 {100.0 - ai_r_pct:.0f}% · RS {rs_v*100:.0f}%")
+
+            # 6 (US): E1_SPY_PARK (64% Sniper S1 + Idle-Cash SPY Parking, 4.5y +224.1%)
             if market == "US" and bool(us_chart[j]) and sz_e1 > 0.0:
                 if oh_v < float(LAB_SPECS["LAB_US_E1_SPY_PARK"]["overheat_block"]) and ai_p_pct > 0.0 and float(ens_r[j]) >= 0.70:
                     sc_e1 = 0.55 * float(ens_r[j]) + 0.45 * rs_v

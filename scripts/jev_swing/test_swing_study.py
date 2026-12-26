@@ -2186,7 +2186,7 @@ class TestJevSwingStudy(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             lab_dir = Path(td) / "data-lab"
-            self.assertEqual(len(LAB_SPECS), 13)
+            self.assertEqual(len(LAB_SPECS), 14)
             wres = run_causal_warmup_baseline(
                 lab_dir=lab_dir,
                 warmup_days=20,
@@ -2926,6 +2926,69 @@ class TestJevSwingStudy(unittest.TestCase):
             rep_w = handle_authorized_command(12345, "private", "/w", allowed_chat_id=12345)
             self.assertIsNotNone(rep_w)
             self.assertIn("W자 쌍바닥 턴", rep_w)
+
+    def test_kr_m1_k5_or_data_lab_and_market_comment_card(self):
+        import json
+        import tempfile
+        from data_lab import LAB_SPECS
+        from index_channel_gate import INDICES_JSON, build_market_strategy_comment
+        from telegram_cmd_bot import format_market_brief_blocks
+
+        # 1) Data-Lab includes BOTH top models: KR #1 M1+K5_OR and US #1 E1 SPY-Park (total 14 books)
+        self.assertEqual(len(LAB_SPECS), 14)
+        self.assertIn("LAB_KR_M1_K5_OR", LAB_SPECS)
+        self.assertIn("LAB_US_E1_SPY_PARK", LAB_SPECS)
+        self.assertEqual(LAB_SPECS["LAB_KR_M1_K5_OR"]["market"], "KR")
+
+        # 2) Market strategy comments cover key regimes & crisis overrides cleanly
+        c_crisis = build_market_strategy_comment("KR", breadth_ma20_pct=70.0, crisis_score=80)
+        self.assertIn("긴급경보", c_crisis)
+        if INDICES_JSON.exists():
+            c_hollow = build_market_strategy_comment("KR", breadth_ma20_pct=19.7, as_of_date="2026-06-19")
+            self.assertIn("속 빈 강정", c_hollow)
+            c_top = build_market_strategy_comment("KR", breadth_ma20_pct=55.0, as_of_date="2026-04-27")
+            self.assertIn("과열 극단권", c_top)
+            c_bot = build_market_strategy_comment("KR", breadth_ma20_pct=18.0, as_of_date="2026-11-23")
+            self.assertIn("대바닥권", c_bot)
+            c_now = build_market_strategy_comment("KR", breadth_ma20_pct=72.4, as_of_date="2026-12-23")
+            self.assertIn("숨고르기", c_now)
+            self.assertIn("M1+K5_OR", c_now)
+
+        # 3) Cards 1 & 2 include Market Comment and Best Model badge for both KR and US
+        fake_state = {
+            "market_status": {
+                "KR": {
+                    "as_of_date": "2026-12-23", "regime_label": "횡보장", "size_pct": 50,
+                    "bench_close": 5223.4, "bench_vs_ma20_pct": 1.2, "breadth_ma20_pct": 72.4,
+                    "watch_near": [], "channel_watch": [],
+                },
+                "US": {
+                    "as_of_date": "2026-12-21", "regime_label": "상승장", "size_pct": 100,
+                    "bench_close": 731.5, "bench_vs_ma20_pct": 1.8, "breadth_ma20_pct": 51.1,
+                    "watch_near": [], "channel_watch": [],
+                },
+            },
+            "books": {
+                "KR_M2_챔피언_바닥V2_집중3슬롯": {
+                    "book_name": "KR_M2_챔피언_바닥V2_집중3슬롯", "market": "KR", "initial_cash": 30000000.0,
+                    "policy": {"max_positions": 3}, "positions": {}, "closed_trades": [], "pending_buys": [],
+                    "equity_history": [{"date": "2026-12-23", "equity": 30000000.0}],
+                },
+                "US_M2_챔피언_RS돌파_집중3슬롯": {
+                    "book_name": "US_M2_챔피언_RS돌파_집중3슬롯", "market": "US", "initial_cash": 20000.0,
+                    "policy": {"max_positions": 3}, "positions": {}, "closed_trades": [], "pending_buys": [],
+                    "equity_history": [{"date": "2026-12-21", "equity": 20000.0}],
+                },
+            },
+        }
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            b_kr = format_market_brief_blocks(fake_state, "KR", slot="kr_close", macro_path=None, theme_json_path=tdp / "n.json", ops_state_path=tdp / "n.json", surge_json_path=tdp / "n.json", w_json_path=tdp / "n.json", lab_dir=tdp / "n")
+            b_us = format_market_brief_blocks(fake_state, "US", slot="us_morning", macro_path=None, theme_json_path=tdp / "n.json", ops_state_path=tdp / "n.json", surge_json_path=tdp / "n.json", w_json_path=tdp / "n.json", lab_dir=tdp / "n")
+            self.assertIn("💬 시장 코멘트:", b_kr[0])
+            self.assertIn("🏆 최강모델: 한국 #1 M1+K5_OR", b_kr[1])
+            self.assertIn("💬 시장 코멘트:", b_us[0])
+            self.assertIn("🏆 최강모델: 미국 #1 E1", b_us[1])
 
 
 if __name__ == "__main__":
