@@ -2990,6 +2990,83 @@ class TestJevSwingStudy(unittest.TestCase):
             self.assertIn("💬 시장 코멘트:", b_us[0])
             self.assertIn("🏆 최강모델: 미국 #1 E1", b_us[1])
 
+    def test_kr_export_radar_xml_parser_and_causal_hs_signal(self):
+        import tempfile
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from kr_export_hs_backtest import (
+            available_date_for_month,
+            compute_causal_sector_export_timeline,
+            lookup_causal_export_signal,
+            parse_itemtrade_xml,
+        )
+        from kr_export_radar import (
+            EXPORT_SECTOR_HS_MAP,
+            format_export_radar_card1_line,
+            next_customs_release_info,
+            parse_export_headline_metrics,
+            refresh_kr_export_10d_radar,
+        )
+        from telegram_cmd_bot import handle_authorized_command
+
+        # 1) 7 canonical export sectors & release calendar (1/11/21)
+        self.assertEqual(len(EXPORT_SECTOR_HS_MAP), 7)
+        nxt = next_customs_release_info(datetime(2026, 12, 29, 10, 0, tzinfo=ZoneInfo("Asia/Seoul")))
+        self.assertEqual(nxt["next_date"], "2027-01-01")
+        self.assertEqual(nxt["dday"], 3)
+
+        # 2) Stage 1 headline parser + card 1 line
+        fake_news = [
+            {"title": "관세청 12월 1~20일 수출 18.4% 증가…반도체 42.1% 급증·화장품 24.5% 상승", "pub_date": "2026-12-21"},
+            {"title": "라면 수출 35.0% 증가 사상 최대 경신", "pub_date": "2026-12-20"},
+        ]
+        m = parse_export_headline_metrics(fake_news)
+        self.assertAlmostEqual(m["overall_yoy_pct"], 18.4)
+        self.assertAlmostEqual(m["sector_hits"]["SEMICONDUCTOR"]["yoy_pct"], 42.1)
+        self.assertAlmostEqual(m["sector_hits"]["RAMEN_KFOOD"]["yoy_pct"], 35.0)
+        with tempfile.TemporaryDirectory() as td:
+            ep = Path(td) / "exp10d.json"
+            refresh_kr_export_10d_radar(out_json=ep, fetcher=lambda q: fake_news)
+            ln = format_export_radar_card1_line(export_10d_path=ep, hs_hist_path=Path(td) / "no.json")
+            self.assertIn("전체 +18.4%(🚀호조", ln)
+            self.assertIn("다음발표", ln)
+
+        # 3) Stage 2 XML parser filters out total/summary row & enforces next-month-15th causal lag
+        sample_xml = """<?xml version="1.0" encoding="UTF-8"?>
+        <response><header><resultCode>00</resultCode><resultMsg>NORMAL SERVICE.</resultMsg></header>
+        <body><items>
+          <item><year>2024.01</year><hsCode>190230</hsCode><statKor>라면</statKor><expDlr>100000</expDlr><expWgt>20000</expWgt><impDlr>1000</impDlr></item>
+          <item><year>총계</year><hsCode>-</hsCode><statKor>-</statKor><expDlr>999999</expDlr><expWgt>99999</expWgt><impDlr>1000</impDlr></item>
+        </items></body></response>"""
+        ok, _, rows = parse_itemtrade_xml(sample_xml)
+        self.assertTrue(ok)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["ym"], "2024-01")
+        self.assertEqual(rows[0]["available_date"], "2024-02-15")
+        self.assertEqual(available_date_for_month("2024-12"), "2025-01-15")
+
+        # 4) Causal timeline computes 3M YoY, ASP YoY, SURGE_ACCEL and blocks pre-release lookup
+        monthly = {}
+        for yr in (2023, 2024):
+            for mo in range(1, 7):
+                ym = f"{yr}-{mo:02d}"
+                dlr = 100.0 if yr == 2023 else 135.0  # +35% YoY!
+                wgt = 50.0 if yr == 2023 else 60.0    # ASP +12.5% YoY!
+                monthly[ym] = {"ym": ym, "exp_dlr": dlr, "exp_wgt": wgt, "imp_dlr": 0.0}
+        tl = compute_causal_sector_export_timeline(monthly)
+        # 2024-03 data is released on 2024-04-15 -> NOT visible on 2024-04-14!
+        sig_before = lookup_causal_export_signal(tl, "2024-04-14")
+        sig_after = lookup_causal_export_signal(tl, "2024-04-15")
+        self.assertEqual(sig_before["ym"], "2024-02")
+        self.assertEqual(sig_after["ym"], "2024-03")
+        self.assertEqual(sig_after["regime"], "SURGE_ACCEL")
+        self.assertAlmostEqual(sig_after["yoy_3m_pct"], 35.0)
+        self.assertGreater(sig_after["asp_yoy_pct"], 10.0)
+
+        cmd_r = handle_authorized_command(12345, "private", "/export", allowed_chat_id=12345)
+        self.assertIsNotNone(cmd_r)
+        self.assertIn("관세청 수출 선행 레이더", cmd_r)
+
 
 if __name__ == "__main__":
     unittest.main()

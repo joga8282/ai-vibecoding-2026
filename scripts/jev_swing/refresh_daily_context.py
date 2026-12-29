@@ -344,6 +344,13 @@ def refresh_all_daily_context(
         crisis_res = refresh_macro_crisis_radar()
     except Exception as exc:
         crisis_res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    try:
+        from kr_export_radar import refresh_kr_export_10d_radar
+
+        export_res = refresh_kr_export_10d_radar()
+        export_summary = {"ok": True, "online": export_res.get("online"), "overall_yoy_pct": export_res.get("overall_yoy_pct")}
+    except Exception as exc:
+        export_summary = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     t_res = refresh_latest_themes(theme_json_path=theme_json_path, incoming_dir=incoming_dir)
     s_res: Optional[dict] = None
     rot_res: Optional[dict] = None
@@ -385,6 +392,7 @@ def refresh_all_daily_context(
         "macro": m_res,
         "indices": idx_res,
         "crisis_radar": crisis_res,
+        "export_10d": export_summary,
         "themes": t_res,
         "surge_radar": s_res,
         "rotation_prelaunch": rot_res,

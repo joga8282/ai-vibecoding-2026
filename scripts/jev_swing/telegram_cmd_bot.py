@@ -1350,6 +1350,15 @@ def format_market_brief_blocks(
                 cr_score_val = int(_cr_doc.get("crisis_score") or 0)
     except Exception:
         pass
+    if market == "KR":
+        try:
+            from kr_export_radar import format_export_radar_card1_line
+
+            exp_line = format_export_radar_card1_line()
+            if exp_line:
+                b1.append(exp_line)
+        except Exception:
+            pass
     n_pos_open = len(b.get("positions") or {})
     b1.append(f"• 매수권: {len(cands)}건 | 본진 보유: {n_pos_open}종목")
     try:
@@ -1693,6 +1702,10 @@ def handle_authorized_command(
         from w_bottom_scanner import format_w_bottom_reply
 
         return format_w_bottom_reply()
+    if cmd in ("/export", "/customs"):
+        from kr_export_radar import format_export_radar_reply
+
+        return format_export_radar_reply()
     if cmd in ("/morning", "/bridge"):
         from us_to_kr_morning_bridge import format_morning_bridge_reply
 

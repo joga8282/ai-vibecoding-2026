@@ -88,3 +88,7 @@
 
 ### 2026-12-26 `Data-Lab` 14계좌(`LAB_KR_M1_K5_OR`) + 카드 1 시장 코멘트 + 카드 2 최강모델 추천 TOP 3 업그레이드
 - `data_lab.py`에 한국 최강 위험관리 모델 `LAB_KR_M1_K5_OR` 추가(총 14계좌), `index_channel_gate.py`에 `build_market_strategy_comment()` 신설, `telegram_cmd_bot.py` 카드 1(시장 코멘트)·카드 2(한·미 수익률 1위 모델 추천 TOP 3) 연동. 단위 테스트 **52/52 통과 (`5.807s`)**, PAPER 전용 유지.
+
+
+### 2026-12-29 관세청 10일 수출 잠정치 레이더(1단계) 및 HS코드 OpenAPI 4.5년 백테스트 엔진(2단계) 구축
+- `kr_export_radar.py`(한국장 카드 1 1줄 + `/export` + 일일 자동 갱신) 및 `kr_export_hs_backtest.py`(공공데이터포털 `getItemtradeList` + 익월 15일 무누수 시차 + ASP 단가 + 4.5년 백테스트) 신설. 단위 테스트 **53/53 통과 (`5.426s`)**, PAPER 전용 유지.
