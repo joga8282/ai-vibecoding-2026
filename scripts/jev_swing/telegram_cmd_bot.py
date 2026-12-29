@@ -1454,9 +1454,20 @@ def format_market_brief_blocks(
         _upsert(c["symbol"], c["name"], float(c["last_close"]), "본진매수", 120.0 - idx_i * 5.0, det, is_buy=True)
 
     for idx_i, p in enumerate(ops_picks[:5]):
-        oh_s = f"과열 {p['overheat_score']:.0f}점" if p.get("overheat_score") is not None else ""
+        oh_v = float(p["overheat_score"]) if p.get("overheat_score") is not None else None
+        oh_s = f"과열 {oh_v:.0f}점" if oh_v is not None else ""
         th = p.get("theme") or ""
-        det = " · ".join(x for x in (th, oh_s) if x)
+        exp_b = ""
+        if market == "KR":
+            try:
+                from kr_export_radar import get_stock_export_badge
+
+                eb = get_stock_export_badge(p["symbol"], sector_name=th, overheat_score=oh_v)
+                if eb:
+                    exp_b = eb["badge"]
+            except Exception:
+                pass
+        det = " · ".join(x for x in (th, oh_s, exp_b) if x)
         best_tag = "M1+K5_OR최선호" if market == "KR" else "E1최선호"
         _upsert(p["symbol"], p["name"], float(p["last_close"]), best_tag, 84.0 - idx_i * 4.0, det)
 
@@ -1561,8 +1572,18 @@ def format_market_brief_blocks(
             n_sc = int(sc.get("news_score") or 0)
             n_lbl = str(sc.get("news_label") or "")
             news_txt = f" · 📰{n_lbl}({n_sc:+d})" if n_sc != 0 and n_lbl else (f" · 📰호재({n_sc:+d})" if n_sc > 0 else "")
+            exp_txt = ""
+            if market == "KR":
+                try:
+                    from kr_export_radar import get_stock_export_badge
+
+                    eb = get_stock_export_badge(sym_s, sector_name=sec_s, top_score=ts)
+                    if eb:
+                        exp_txt = f" · {eb['badge']}"
+                except Exception:
+                    pass
             b3.append(f"{idx_s}) {_fmt_stock_label(nm_s, sym_s)} {px_s} [{eng_lbl}{flow_tag}]")
-            b3.append(f"   └ {sec_txt} · {earn_txt} · 꼭지 {ts:.0f}점{news_txt}")
+            b3.append(f"   └ {sec_txt} · {earn_txt} · 꼭지 {ts:.0f}점{exp_txt}{news_txt}")
     else:
         b3.append("• 흑자·실적개선 급등초입·수급 후보 없음 (상세 /surge)")
 

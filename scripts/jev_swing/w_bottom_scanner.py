@@ -348,8 +348,18 @@ def format_w_bottom_telegram_lines(
         py = c.get("profit_yoy_pct")
         earn_s = f"실적 {py:+.0f}%" if py is not None else ("실적개선" if c.get("improving") else "흑자")
         sec = f"{c['sector']} · " if c.get("sector") else ""
+        exp_s = ""
+        if market == "KR":
+            try:
+                from kr_export_radar import get_stock_export_badge
+
+                eb = get_stock_export_badge(sym, sector_name=str(c.get("sector") or ""), top_score=float(c.get("top_score") or 0.0))
+                if eb:
+                    exp_s = f" · {eb['badge']}"
+            except Exception:
+                pass
         lines.append(f"{i}) {lbl} {px} [W점수 {c['w_score']:.0f}점 · {c['stage']}]")
-        lines.append(f"   └ {sec}1차 {l1}→2차 {l2}({l2_tag}) · {earn_s} · 꼭지 {c['top_score']:.0f}점")
+        lines.append(f"   └ {sec}1차 {l1}→2차 {l2}({l2_tag}) · {earn_s} · 꼭지 {c['top_score']:.0f}점{exp_s}")
     return lines
 
 

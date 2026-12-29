@@ -171,3 +171,7 @@
 ### 2026-12-29 1단계 관세청 10일 수출 잠정치 레이더 가동 + 2단계 HS코드 OpenAPI 수집·4.5년 백테스트 엔진 구축 완료
 - 추가·변경 파일: `scripts/jev_swing/kr_export_radar.py`(신규 — 7대 수출 HS 매핑 + 1·11·21일 속보 파서 + 카드 1 1줄 + `/export`), `scripts/jev_swing/kr_export_hs_backtest.py`(신규 — 공공데이터포털 `getItemtradeList` 수집기 + 익월 15일 무누수 시차 + ASP 단가 + 4.5년 5종 비교 백테스트), `telegram_cmd_bot.py`, `refresh_daily_context.py`, `.env.example`, `test_swing_study.py`(테스트 #53 추가, **53/53 통과, `5.426s`**).
 - 1단계 실시간 스캔 검증 완료(`12/28 전체 +84.0%`, 반도체·화장품·자동차·미용기기 포착, 다음 발표 `01-01 D-3`); 2단계는 `.env`에 무료 `DATA_GO_KR_API_KEY` 등록 즉시 `--fetch --backtest` 실행 가능. PAPER 전용 유지.
+
+
+### 2026-12-29 종목별 HS 수출 배지 + 피크아웃·초호황 선반영「물량진입금지」경고 연동 완료
+- 변경 파일: `scripts/jev_swing/kr_export_radar.py`(`get_stock_export_badge`, 카드 1 `⚠️피크경계`, `/export` 7대 업종 대표주 21종목·액션), `telegram_cmd_bot.py`(카드 2·3 종목별 배지), `w_bottom_scanner.py`(카드 4 종목별 배지), `test_swing_study.py`(테스트 #54 추가, **54/54 통과, `5.356s`**). PAPER 전용 유지.

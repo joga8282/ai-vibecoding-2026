@@ -3067,6 +3067,60 @@ class TestJevSwingStudy(unittest.TestCase):
         self.assertIsNotNone(cmd_r)
         self.assertIn("관세청 수출 선행 레이더", cmd_r)
 
+    def test_stock_level_hs_export_peak_block_and_card_badges(self):
+        import json
+        import tempfile
+        from kr_export_radar import (
+            format_export_radar_card1_line,
+            format_export_radar_reply,
+            get_stock_export_badge,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            hp = Path(td) / "hs.json"
+            hp.write_text(
+                json.dumps({
+                    "latest_yymm": "2026-11",
+                    "latest_sector_signals": {
+                        "COSMETICS_KBEAUTY": {"yoy_3m_pct": 47.6, "accel_pp": 4.3, "asp_yoy_pct": 13.1, "regime": "SURGE_ACCEL", "regime_ko": "🚀수출가속"},
+                        "POWER_TRANSFORMER": {"yoy_3m_pct": 67.2, "accel_pp": -16.0, "asp_yoy_pct": 9.6, "regime": "PEAK_OUT", "regime_ko": "⚠️수출피크아웃"},
+                        "SEMICONDUCTOR": {"yoy_3m_pct": 295.2, "accel_pp": 2.4, "asp_yoy_pct": 204.7, "regime": "SURGE_ACCEL", "regime_ko": "🚀수출가속"},
+                    },
+                }),
+                encoding="utf-8",
+            )
+            # 1) Growth-type acceleration (APR) -> confirmation badge
+            b_apr = get_stock_export_badge("278470", overheat_score=38.0, hs_hist_path=hp)
+            self.assertIsNotNone(b_apr)
+            self.assertFalse(b_apr["block_chase"])
+            self.assertIn("🚢HS가속(+48%", b_apr["badge"])
+
+            # 2) Peak-out sector (HD Hyundai Electric) + overheat -> strict block badge
+            b_elec_hot = get_stock_export_badge("267260", overheat_score=65.0, hs_hist_path=hp)
+            self.assertTrue(b_elec_hot["block_chase"])
+            self.assertIn("🚫HS피크아웃·물량진입금지", b_elec_hot["badge"])
+            b_elec_cool = get_stock_export_badge("267260", overheat_score=30.0, hs_hist_path=hp)
+            self.assertFalse(b_elec_cool["block_chase"])
+            self.assertIn("⚠️HS피크아웃", b_elec_cool["badge"])
+
+            # 3) Cyclical boom (SK Hynix +295%) + overheat -> pre-priced entry block!
+            b_semi_hot = get_stock_export_badge("000660", overheat_score=70.0, hs_hist_path=hp)
+            self.assertTrue(b_semi_hot["block_chase"])
+            self.assertIn("🚫수출초호황(+295%) 선반영·물량진입금지", b_semi_hot["badge"])
+            b_semi_cool = get_stock_export_badge("000660", overheat_score=25.0, hs_hist_path=hp)
+            self.assertFalse(b_semi_cool["block_chase"])
+            self.assertIn("💾HS초호황", b_semi_cool["badge"])
+
+            # 4) Card 1 includes peak warning; /export includes representative stocks & actions
+            ln1 = format_export_radar_card1_line(export_10d_path=Path(td) / "no.json", hs_hist_path=hp)
+            self.assertIn("⚠️피크경계: 변압기", ln1)
+            rep = format_export_radar_reply(export_10d_path=Path(td) / "no.json", hs_hist_path=hp)
+            self.assertIn("에이피알(278470)", rep)
+            self.assertIn("HD현대일렉트릭(267260)", rep)
+            self.assertIn("물량 추격금지·익절경계", rep)
+            self.assertIn("SK하이닉스(000660)", rep)
+            self.assertIn("과열시 물량진입금지", rep)
+
 
 if __name__ == "__main__":
     unittest.main()
