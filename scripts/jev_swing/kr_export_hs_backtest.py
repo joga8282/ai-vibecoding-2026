@@ -361,17 +361,19 @@ def run_export_hs_backtest(
     hdoc = json.loads(hs_json.read_text(encoding="utf-8"))
     sectors_data = hdoc.get("sectors") or {}
 
-    from collect_fundamentals import load_fundamentals
+    from collect_fundamentals import build_causal_fundamental_panel, load_fundamentals
     from earnings_surge_top_study import build_causal_earnings_improvement_panel, compute_causal_top_exhaustion_score
     from expand_kr_universe import load_expanded_kr_panel
-    from sector_surge_study import build_four_surge_engines, build_sector_map
+    from sector_surge_study import build_four_surge_engines, build_sector_map, compute_causal_sector_outlook
 
     panel, meta = load_expanded_kr_panel()
     raw_fund = load_fundamentals("KR")
+    fp = build_causal_fundamental_panel(panel, raw_fund)
     earn_p = build_causal_earnings_improvement_panel(panel, raw_fund)
-    top_p = compute_causal_top_exhaustion_score(panel, earn_p, {"pbr": np.full(panel.close.shape, np.nan)})
+    top_p = compute_causal_top_exhaustion_score(panel, earn_p, fp)
     smap = build_sector_map("KR", panel.symbols, meta)
-    eng_m = build_four_surge_engines(panel)
+    sctx = compute_causal_sector_outlook(panel, smap, fp)
+    eng_m = build_four_surge_engines(panel, sctx, fp)
 
     # Map each symbol in KR 543 universe -> matching export sector_id (explicit symbol match first, then sector tag)
     sym_to_exp_sec: Dict[int, str] = {}
