@@ -175,3 +175,8 @@
 
 ### 2026-12-29 종목별 HS 수출 배지 + 피크아웃·초호황 선반영「물량진입금지」경고 연동 완료
 - 변경 파일: `scripts/jev_swing/kr_export_radar.py`(`get_stock_export_badge`, 카드 1 `⚠️피크경계`, `/export` 7대 업종 대표주 21종목·액션), `telegram_cmd_bot.py`(카드 2·3 종목별 배지), `w_bottom_scanner.py`(카드 4 종목별 배지), `test_swing_study.py`(테스트 #54 추가, **54/54 통과, `5.356s`**). PAPER 전용 유지.
+
+
+### 2026-12-30 연간 유망업종(12/30)·분기 검증·연간 결산(12/31)·1→2군 50% 릴레이·3분할 진입시점 자동화 완료
+- 추가·변경 파일: `scripts/jev_swing/annual_sector_outlook.py`(신규), `telegram_cmd_bot.py`(`/outlook`, `/tranche`, `/relay`, `/review`), `refresh_daily_context.py`, `test_swing_study.py`(테스트 #55 추가, **55/55 통과**), `docs/reports/annual-outlook/2027-outlook.md`(영구 마크다운 보고서 생성).
+- 오늘(`2026-12-30`) 2027년 첫 연간 유망업종(한·미 2장) + 3분할 진입시점 카드(1장) 실제 텔레그램 발송 완료(`annual_2027`, `tranche_alert`). 영구 아카이브는 `docs/reports/annual-outlook/` 및 `.ai-observer/studies/jev-swing/annual-outlook/`에 이중 저장. PAPER 전용 유지.

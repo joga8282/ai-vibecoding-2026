@@ -3121,6 +3121,116 @@ class TestJevSwingStudy(unittest.TestCase):
             self.assertIn("SK하이닉스(000660)", rep)
             self.assertIn("과열시 물량진입금지", rep)
 
+    def test_annual_outlook_3tranche_relay_and_dec31_final_review(self):
+        import json
+        import tempfile
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        import numpy as np
+        from annual_sector_outlook import (
+            check_and_dispatch_scheduled_outlook_alerts,
+            classify_3tranche_signal,
+            format_quarterly_verification_reply,
+            grade_quarterly_outlook,
+        )
+        from telegram_cmd_bot import handle_authorized_command
+
+        # 1) 3-Tranche Entry Classifier: Overheat -> Wait, Non-overheated above MA20 -> Tranche 1,
+        #    Corrected >=10% + MA20 reclaim -> Tranche 2, 60d breakout + improving -> Tranche 3
+        n = 120
+        c_up = np.linspace(10000.0, 12000.0, n)
+        h_up, l_up, v_up = c_up * 1.01, c_up * 0.99, np.full(n, 100000.0)
+        r_oh = classify_3tranche_signal(c_up, h_up, l_up, v_up, t=115, overheat=82.0, top_score=20.0, profitable=True, improving=True)
+        self.assertEqual(r_oh["stage"], "WAIT_OVERHEAT")
+        self.assertEqual(r_oh["pct"], 0)
+
+        r_t3 = classify_3tranche_signal(c_up, h_up, l_up, v_up, t=115, overheat=55.0, top_score=10.0, profitable=True, improving=True)
+        self.assertEqual(r_t3["stage"], "TRANCHE_3_BREAKOUT")
+        self.assertEqual(r_t3["pct"], 30)
+
+        c_t1 = np.full(n, 10000.0)
+        c_t1[40:60] = 11500.0
+        c_t1[60:] = np.linspace(10100.0, 10500.0, n - 60)
+        r_t1 = classify_3tranche_signal(c_t1, c_t1 * 1.01, c_t1 * 0.99, v_up, t=115, overheat=42.0, top_score=10.0, profitable=True, improving=False)
+        self.assertEqual(r_t1["stage"], "TRANCHE_1_SCOUT")
+        self.assertEqual(r_t1["pct"], 30)
+
+        # Corrected -15% off 90d high -> volume-backed MA20 reclaim -> Tranche 2 (40% Core Turn)!
+        c_t2 = np.full(n, 12000.0)
+        c_t2[70:114] = np.linspace(12000.0, 9600.0, 44)
+        c_t2[114] = 9700.0
+        c_t2[115] = 10200.0  # reclaims MA20 after -15% correction
+        v_t2 = np.full(n, 100000.0)
+        v_t2[115] = 180000.0
+        r_t2 = classify_3tranche_signal(c_t2, c_t2 * 1.01, c_t2 * 0.99, v_t2, t=115, overheat=35.0, top_score=12.0, profitable=True, improving=True)
+        self.assertEqual(r_t2["stage"], "TRANCHE_2_CORE")
+        self.assertEqual(r_t2["pct"], 40)
+
+        # 2) Dec 31 Year-End Final Review grading (맞음 ✅ / 틀림 ❌) + dedup dispatch!
+        p_kr = _make_synthetic_panel("KR", n_days=140, n_syms=10, seed=71)
+        p_us = _make_synthetic_panel("US", n_days=140, n_syms=10, seed=72)
+        meta_kr = {s: {"name": f"KR종목{i}", "tier": "대형우량주" if i < 5 else "중형주"} for i, s in enumerate(p_kr.symbols)}
+        meta_us = {s: {"name": f"US{i}", "tier": "US"} for i, s in enumerate(p_us.symbols)}
+        with tempfile.TemporaryDirectory() as td:
+            od = Path(td)
+            # Pin 2026 baseline where sym0 outperformed benchmark (+30%) and sym1 underperformed (-10%)
+            b_now_kr = float(p_kr.bench_close[-1])
+            c0_now = float(p_kr.close[-1, 0])
+            c1_now = float(p_kr.close[-1, 1])
+            (od / "outlook_2026.json").write_text(json.dumps({
+                "target_year": 2026,
+                "markets": {
+                    "KR": {
+                        "as_of_date": "2025-12-30",
+                        "bench_base_price": round(b_now_kr / 1.10, 2),  # bench +10%
+                        "top_sectors": [
+                            {
+                                "rank": 1, "sector": "AI·반도체",
+                                "tier1": [{"symbol": p_kr.symbols[0], "name": "승리대장", "base_price": round(c0_now / 1.35, 2)}],
+                                "tier2": [],
+                            },
+                            {
+                                "rank": 2, "sector": "부진업종",
+                                "tier1": [{"symbol": p_kr.symbols[1], "name": "부진대장", "base_price": round(c1_now / 0.92, 2)}],
+                                "tier2": [],
+                            },
+                        ],
+                    }
+                },
+            }), encoding="utf-8")
+
+            gr = grade_quarterly_outlook(2026, outlook_dir=od, panels_override={"KR": (p_kr, meta_kr)})
+            self.assertTrue(gr["ok"])
+            self.assertEqual(gr["markets"]["KR"]["hit_count"], 1)
+            self.assertEqual(gr["markets"]["KR"]["total_sectors"], 2)
+            txt_final = format_quarterly_verification_reply(gr, is_year_end_final=True)
+            self.assertIn("12/31 결산", txt_final)
+            self.assertIn("맞음 ✅1 / 틀림 ❌1", txt_final)
+            self.assertIn("✅맞음(지수초과)", txt_final)
+            self.assertIn("❌틀림(지수미달)", txt_final)
+
+            # Dispatch on Dec 31 fires both annual_2027 & year_end_review_2026 ONCE and deduplicates repeats
+            sent = []
+            ov = {"KR": (p_kr, meta_kr, {}), "US": (p_us, meta_us, {})}
+            dt_31 = datetime(2026, 12, 31, 16, 10, tzinfo=ZoneInfo("Asia/Seoul"))
+            r1 = check_and_dispatch_scheduled_outlook_alerts(
+                now_kst=dt_31, outlook_dir=od, notifier=lambda m: (sent.append(m) or True, "OK"), panels_override=ov
+            )
+            self.assertIn("annual_2027", r1["sent_events"])
+            self.assertIn("year_end_review_2026", r1["sent_events"])
+            self.assertTrue((od / "annual_grade_2026.json").exists())
+            n_first = len(sent)
+
+            r2 = check_and_dispatch_scheduled_outlook_alerts(
+                now_kst=dt_31, outlook_dir=od, notifier=lambda m: (sent.append(m) or True, "OK"), panels_override=ov
+            )
+            self.assertEqual(r2["sent_events"], [])
+            self.assertEqual(len(sent), n_first)
+
+        for cmd in ("/outlook", "/tranche", "/relay"):
+            rep = handle_authorized_command(12345, "private", cmd, allowed_chat_id=12345)
+            self.assertIsNotNone(rep)
+
 
 if __name__ == "__main__":
     unittest.main()

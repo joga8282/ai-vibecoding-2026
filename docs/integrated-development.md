@@ -96,3 +96,7 @@
 
 ### 2026-12-29 종목별 HS 수출 배지 및 피크아웃·초호황 선반영「물량진입금지」경고 연동
 - `kr_export_radar.py`, `telegram_cmd_bot.py`, `w_bottom_scanner.py`에 종목별 수출 배지(`🚢HS가속`, `🚫HS피크아웃·물량진입금지`, `🚫수출초호황 선반영·물량진입금지`) 및 `/export` 대표 관련주 액션 연동. 단위 테스트 **54/54 통과 (`5.356s`)**, PAPER 전용 유지.
+
+
+### 2026-12-30 연간 유망업종(12/30)·분기 검증·연간 결산(12/31)·3분할 시점·1→2군 50% 릴레이 자동화
+- `annual_sector_outlook.py` 신설 + `telegram_cmd_bot.py`(`/outlook`·`/tranche`·`/relay`·`/review`) + `refresh_daily_context.py` 연동 + `docs/reports/annual-outlook/2027-outlook.md` 영구 기록 생성 및 2027년 첫 리포트 텔레그램 실전 발송 완료. 단위 테스트 **55/55 통과**, PAPER 전용 유지.

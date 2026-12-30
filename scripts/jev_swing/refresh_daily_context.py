@@ -384,9 +384,16 @@ def refresh_all_daily_context(
             }
         except Exception as exc:
             w_summary = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        try:
+            from annual_sector_outlook import check_and_dispatch_scheduled_outlook_alerts
+
+            outlook_summary = check_and_dispatch_scheduled_outlook_alerts()
+        except Exception as exc:
+            outlook_summary = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     else:
         bridge_res = None
         w_summary = None
+        outlook_summary = None
     return {
         "ok": True,
         "macro": m_res,
@@ -398,6 +405,7 @@ def refresh_all_daily_context(
         "rotation_prelaunch": rot_res,
         "morning_bridge": bridge_res,
         "w_bottom": w_summary,
+        "annual_outlook": outlook_summary,
     }
 
 

@@ -1603,7 +1603,7 @@ def format_market_brief_blocks(
         b4.extend(w_lines)
     else:
         b4.append("• 조건 충족 W자 바닥턴 종목 없음 (65점 이상)")
-    b4.append("💡 전체 펼쳐보기: /surge (급등초입) · /w (W바닥) · /next (순환매) · /morning (아침브릿지)")
+    b4.append("💡 전체 펼쳐보기: /surge · /w · /outlook (연간유망) · /tranche (3분할) · /relay (1→2군)")
 
     blocks = ["\n".join(b1), "\n".join(b2), "\n".join(b3), "\n".join(b4)]
 
@@ -1727,6 +1727,26 @@ def handle_authorized_command(
         from kr_export_radar import format_export_radar_reply
 
         return format_export_radar_reply()
+    if cmd in ("/outlook", "/annual"):
+        from annual_sector_outlook import LATEST_OUTLOOK_JSON, format_annual_outlook_cards, refresh_annual_outlook_snapshot
+
+        doc = json.loads(LATEST_OUTLOOK_JSON.read_text(encoding="utf-8")) if LATEST_OUTLOOK_JSON.exists() else refresh_annual_outlook_snapshot()
+        return "\n\n".join(format_annual_outlook_cards(doc))
+    if cmd in ("/tranche", "/split"):
+        from annual_sector_outlook import format_3tranche_telegram_reply
+
+        return format_3tranche_telegram_reply()
+    if cmd == "/relay":
+        from annual_sector_outlook import format_relay_telegram_reply
+
+        return format_relay_telegram_reply()
+    if cmd in ("/review", "/grade"):
+        from annual_sector_outlook import OUTLOOK_DIR, format_quarterly_verification_reply, grade_quarterly_outlook
+
+        yr = datetime.now(KST).year
+        if not (OUTLOOK_DIR / f"outlook_{yr}.json").exists() and (OUTLOOK_DIR / f"outlook_{yr + 1}.json").exists():
+            yr = yr + 1
+        return format_quarterly_verification_reply(grade_quarterly_outlook(yr), is_year_end_final=(datetime.now(KST).month == 12))
     if cmd in ("/morning", "/bridge"):
         from us_to_kr_morning_bridge import format_morning_bridge_reply
 
