@@ -1603,7 +1603,7 @@ def format_market_brief_blocks(
         b4.extend(w_lines)
     else:
         b4.append("• 조건 충족 W자 바닥턴 종목 없음 (65점 이상)")
-    b4.append("💡 전체 펼쳐보기: /surge · /w · /outlook (연간유망) · /tranche (3분할) · /relay (1→2군)")
+    b4.append("💡 전체 펼쳐보기: /surge · /w · /outlook (연간유망) · /tranche (3분할) · /relay (1→2군) · /shift (비실적급부상)")
 
     blocks = ["\n".join(b1), "\n".join(b2), "\n".join(b3), "\n".join(b4)]
 
@@ -1740,6 +1740,10 @@ def handle_authorized_command(
         from annual_sector_outlook import format_relay_telegram_reply
 
         return format_relay_telegram_reply()
+    if cmd in ("/shift", "/theme_shift", "/money", "/테마급부상"):
+        from annual_sector_outlook import format_theme_shift_telegram_reply
+
+        return format_theme_shift_telegram_reply()
     if cmd in ("/review", "/grade"):
         from annual_sector_outlook import OUTLOOK_DIR, format_quarterly_verification_reply, grade_quarterly_outlook
 

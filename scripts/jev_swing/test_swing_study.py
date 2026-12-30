@@ -3227,9 +3227,137 @@ class TestJevSwingStudy(unittest.TestCase):
             self.assertEqual(r2["sent_events"], [])
             self.assertEqual(len(sent), n_first)
 
-        for cmd in ("/outlook", "/tranche", "/relay"):
+        for cmd in ("/outlook", "/tranche", "/relay", "/shift", "/theme_shift"):
             rep = handle_authorized_command(12345, "private", cmd, allowed_chat_id=12345)
             self.assertIsNotNone(rep)
+
+    def test_midyear_non_earnings_theme_shift_radar_and_cooldown(self):
+        """Track ②: Non-earnings mid-year theme money shift catches zero-earnings rally, zero-lookahead, 14d cooldown."""
+        import tempfile
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from annual_sector_outlook import (
+            check_and_dispatch_scheduled_outlook_alerts,
+            detect_market_theme_shifts,
+            format_theme_shift_telegram_reply,
+        )
+
+        # Build synthetic KR panel (280d so dvol_240 & ma120 are fully populated) with 3 sectors
+        p = _make_synthetic_panel("KR", n_days=280, n_syms=18, seed=88)
+        T, N = p.close.shape
+        # Benchmark gently declining over last 60 days (-5%)
+        p.bench_close[:] = 2500.0
+        p.bench_open[:] = 2500.0
+        p.bench_close[200:] = np.linspace(2500.0, 2375.0, T - 200)
+        p.bench_open[200:] = p.bench_close[200:]
+        # Flat/weak baseline for non-cyber stocks
+        p.close[:, :] = 10000.0
+        p.open[:, :] = 10000.0
+        p.high[:, :] = 10100.0
+        p.low[:, :] = 9900.0
+        p.volume[:, :] = 500_000.0  # 50억 KRW daily dvol (> 20억 floor)
+        for j in range(12, 18):
+            weak = np.concatenate([np.full(200, 10000.0), np.linspace(10000.0, 8600.0, T - 200)])
+            p.close[:, j] = weak
+            p.open[:, j] = weak
+            p.high[:, j] = weak * 1.005
+            p.low[:, j] = weak * 0.995
+        # SEC_CYBER (syms 0..5): realistic 2026 H1 pullback -> H2 breakout (+16% in 20d, +28% in 60d) + vol 3x!
+        t0 = 265
+        for j in range(6):
+            curve = np.concatenate([
+                np.full(155, 10000.0),
+                np.linspace(10000.0, 8400.0, 50),        # H1 slump
+                np.linspace(8400.0, 9600.0, 40),         # base turn
+                np.linspace(9600.0, 12600.0, T - 245),   # H2 collective surge!
+            ])
+            p.close[:, j] = curve
+            p.open[:, j] = curve * 0.998
+            p.high[:, j] = curve * 1.008
+            p.low[:, j] = curve * 0.992
+            p.volume[t0 - 25 : t0 + 1, j] = 1_500_000.0  # 3.0x dollar-volume expansion
+
+        smap = {
+            s: ("사이버보안·AI SW" if i < 6 else ("전통산업A" if i < 12 else "전통산업B"))
+            for i, s in enumerate(p.symbols)
+        }
+        meta = {s: {"name": f"보안주{i}" if i < 6 else f"전통주{i}", "group": smap[s]} for i, s in enumerate(p.symbols)}
+        # ZERO profitability and ZERO earnings improvement!
+        fp = {
+            "has_fund": np.ones((T, N)),
+            "op_profitable": np.zeros((T, N)),
+            "op_growth": np.zeros((T, N)),
+            "roe": np.zeros((T, N)),
+            "turnaround": np.zeros((T, N)),
+            "pbr": np.full((T, N), np.nan),
+        }
+        earn = {
+            "improving": np.zeros((T, N)),
+            "strict_profitable": np.zeros((T, N)),
+            "profit_yoy": np.zeros((T, N)),
+            "slowing": np.zeros((T, N)),
+        }
+
+        res1 = detect_market_theme_shifts("KR", panel=p, meta=meta, smap=smap, fp=fp, earn=earn, t0=t0, with_news=False)
+        found = res1["active_early"] + res1["active_overheat"]
+        self.assertTrue(any(x["sector"] == "사이버보안·AI SW" for x in found), f"Expected cyber shift, got {res1}")
+        cy = [x for x in found if x["sector"] == "사이버보안·AI SW"][0]
+        self.assertGreaterEqual(cy["rs20_pct"], 10.0)
+        self.assertGreaterEqual(cy["rs60_pct"], 5.0)
+        self.assertGreaterEqual(cy["breadth_20_pct"], 60.0)
+        self.assertTrue(len(cy["tier1"]) >= 1)
+        self.assertEqual(cy["tier1"][0]["earn_tag"], "비실적·테마")
+
+        # Strict zero-lookahead check: mutating strictly after t0 must NOT change t0 output
+        p2 = _make_synthetic_panel("KR", n_days=280, n_syms=18, seed=88)
+        p2.open[:] = p.open.copy()
+        p2.high[:] = p.high.copy()
+        p2.low[:] = p.low.copy()
+        p2.close[:] = p.close.copy()
+        p2.volume[:] = p.volume.copy()
+        p2.bench_open[:] = p.bench_open.copy()
+        p2.bench_close[:] = p.bench_close.copy()
+        p2.close[t0 + 1 :, :] *= 0.4
+        p2.volume[t0 + 1 :, :] *= 10.0
+        res2 = detect_market_theme_shifts("KR", panel=p2, meta=meta, smap=smap, fp=fp, earn=earn, t0=t0, with_news=False)
+        self.assertEqual(res1, res2)
+
+        # Format Telegram card check
+        card = format_theme_shift_telegram_reply(doc={"markets": {"KR": {"as_of_date": p.dates[t0], "theme_shifts": res1}}})
+        self.assertIn("비실적 자금 대이동", card)
+        self.assertIn("사이버보안·AI SW", card)
+        self.assertIn("비실적·테마", card)
+
+        # 14-day cooldown verification in scheduled dispatch
+        p_us = _make_synthetic_panel("US", n_days=140, n_syms=8, seed=89)
+        meta_us = {s: {"name": f"US{i}"} for i, s in enumerate(p_us.symbols)}
+        with tempfile.TemporaryDirectory() as td:
+            od = Path(td)
+            sent: list = []
+            # Make last bar (T-1) match our active_early trigger
+            p.volume[-6:, :6] = 1_400_000.0
+            ov = {"KR": (p, meta, {}), "US": (p_us, meta_us, {})}
+            dt_day1 = datetime(2026, 9, 14, 16, 10, tzinfo=ZoneInfo("Asia/Seoul"))
+            r1 = check_and_dispatch_scheduled_outlook_alerts(
+                now_kst=dt_day1,
+                outlook_dir=od,
+                notifier=lambda m: (sent.append(m) or True, "OK"),
+                force_theme_shift=True,
+                panels_override=ov,
+            )
+            self.assertIn("theme_shift_alert", r1["sent_events"])
+            self.assertTrue((od / "theme_shifts_latest.json").exists())
+
+            # Next day (within 14d cooldown, no force): should NOT re-fire theme_shift_alert!
+            dt_day2 = datetime(2026, 9, 15, 16, 10, tzinfo=ZoneInfo("Asia/Seoul"))
+            r2 = check_and_dispatch_scheduled_outlook_alerts(
+                now_kst=dt_day2,
+                outlook_dir=od,
+                notifier=lambda m: (sent.append(m) or True, "OK"),
+                panels_override=ov,
+            )
+            self.assertNotIn("theme_shift_alert", r2["sent_events"])
 
 
 if __name__ == "__main__":
