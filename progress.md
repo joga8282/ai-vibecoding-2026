@@ -1,5 +1,17 @@
 # 개발 진행 기록
 
+### 2027-01-01 15:29 KST — 2027 연간 전망·트랙② 비실적 테마 급부상 영구 로그 커밋 및 `origin/jev-swing-sync` 푸시
+
+- 시작 `2027-01-01 15:29:01 KST` (PAPER 전용 · 코드·매매 규칙·원장 미변경).
+- **반영 파일:** `docs/reports/annual-outlook/2027-outlook.md`(트랙② 요약 반영), `docs/reports/annual-outlook/theme-shifts-log.md`(신규 영구 로그), `progress.md`.
+- **다음 작업:** 운영 PC(Windows)에서 `git pull origin jev-swing-sync` 1회 실행으로 최신 코드 및 영구 아카이브 동기화.
+
+### 2026-12-31 09:42 KST — 트랙②「비실적 중도 테마 급부상 레이더(+최신 뉴스)」텔레그램 실전 테스트 발송 완료
+
+- 시작 `2026-12-30 17:50:58 KST` / 실행 완료 `2026-12-31 09:41:47 KST` (중간 권한 승인 대기 포함 · 실제 도구 실행 11s + 15s · PAPER 전용 · 코드·매매 규칙·원장 미변경).
+- **검증 결과 (`task-3543`):** `annual_sector_outlook.py --send-theme-shift --with-news` 실행으로 `sent_events: ["tranche_alert", "theme_shift_alert"]` (`as_of: 2026-12-31`) 실제 텔레그램 발송 성공 및 영구 로그(`theme_shifts_latest.json`, `theme_shifts_log.jsonl`, `docs/reports/annual-outlook/theme-shifts-log.md`) 자동 누적 확인.
+- **다음 작업:** 운영 PC(Windows)에서 `git pull origin jev-swing-sync` 1회 실행 후 매일 자동 갱신(`refresh_daily_context`) 및 텔레그램 `/shift` 명령 상시 운용.
+
 ### 2026-12-30 17:48 KST — 트랙② 연중 상시「비실적 중도 테마 급부상(자금 대이동) 레이더」구현·텔레그램 `/shift` 연동 및 56/56 테스트 통과
 
 - 시작 `2026-12-30 17:42:17 KST` / 완료 검증 (PAPER 전용 · 본진 매매 규칙·동결 챔피언·실주문 잠금 미변경).
